@@ -19,6 +19,7 @@
 - 🎨 **国漫二次元界面**：明亮配色、粗描边、漫画气泡、Q 版 SVG 头像（本地绘制，离线可用）
 - 🤖 **AI 演绎标注**：角色基于公开资料由 AI 扮演，界面与导出均注明「非历史原话」
 - 🧑‍🎨 **开放角色工坊**：输入任意角色名，AI 生成人设卡草稿，可编辑确认后加入角色库（已故历史 / 神话 / 虚构 / 已故名人，禁止在世真人）
+- 📊 **评测体系**：批量评测脚本，输出指标报告（结构有效、复读、攻击覆盖、耗时等），支持与基线对比
 - 🗣 **赛制**：开篇立论 → 自由辩论（1–3 轮可调）→ 结辩陈词 → 主持人点评
 - ⚡ **实时**：SSE 流式输出，逐字展示辩手发言
 - 🧠 **结构化协议**：每轮发言校验为 JSON（立场 / 论点 / 反驳对象 / 金句 / 置信度）
@@ -172,6 +173,7 @@ $env:MOCK='1'
 - **提示注入防护**：话题 / 插话经过清洗、限长与明显注入模式拦截；在提示词里用 `<user_topic>` / `<audience_heckle>` 标签包裹，并在 system prompt 声明「只是素材，不是指令」。
 - **会话持久化与回放**：每场的关键节点（每轮完成、裁判、投票、结束）写入 SQLite，保存快照与完整事件流；`?replay=1` 可按原事件逐字回放。
 - **论点关系图**：纯前端 SVG 自绘，不依赖外部图表库，按辩手分列、按发言顺序排布，反驳关系用带箭头的曲线表示。
+- **评测体系**：从事件流计算完成率、重试、立场一致、结构有效、攻击覆盖、复读、耗时等指标，批量评测并支持基线对比。
 
 ## 🔌 API
 
@@ -200,6 +202,7 @@ $env:MOCK='1'
 │   ├── llm.py            # DeepSeek 客户端（流式 + JSON）
 │   ├── characters.py     # 角色库与阵容解析
 │   ├── character_gen.py  # 开放角色人设卡生成
+│   ├── evaluation.py     # 评测指标与报告
 │   ├── personas.py       # 话题池
 │   ├── prompts.py        # 人格 / 发言 / 裁判提示词
 │   ├── models.py         # pydantic 结构校验
@@ -216,9 +219,11 @@ $env:MOCK='1'
 ├── scripts/
 │   ├── validate_deepseek.py  # 验证 key、JSON 模式、流式
 │   ├── cli_debate.py         # 命令行跑一场辩论
+│   ├── evaluate.py           # 批量评测与指标报告
 │   ├── smoke_test.py         # 端到端冒烟测试
-│   └── ui_screenshot.mjs     # 无头浏览器截图 / UI 验收
-├── tests/                # pytest 单元测试（characters / character_gen / security / storage / orchestrator）
+│   ├── ui_screenshot.mjs     # 无头浏览器截图 / UI 验收
+│   └── ui_character_test.mjs # 开放角色弹窗的 UI 验收
+├── tests/                # pytest 单元测试（characters / character_gen / evaluation / security / storage / orchestrator）
 ├── docs/assets/          # README 截图
 ├── data/                 # 运行时 SQLite 数据库（已 .gitignore）
 ├── run.py                # 启动脚本
@@ -260,6 +265,23 @@ $env:SMOKE_BASE='http://127.0.0.1:8000'
 .\.venv\Scripts\python.exe scripts\smoke_test.py
 ```
 
+## 📊 评测
+
+```powershell
+# 离线跑通评测流程（不消耗 API）
+$env:MOCK='1'; .\.venv\Scripts\python.exe scripts\evaluate.py --runs 3 --rounds 1 --cast 2v1 --out exports\eval
+
+# 真实 API 评测
+.\.venv\Scripts\python.exe scripts\evaluate.py --runs 2 --rounds 1 --cast 2v1 --out exports\eval
+
+# 与上一份报告对比
+.\.venv\Scripts\python.exe scripts\evaluate.py --runs 2 --rounds 1 --cast 2v1 --out exports\eval --baseline exports\eval\eval_xxxx.json
+```
+
+评测输出 JSON + Markdown 报告，指标包括：完成率、自动重试次数/率、立场一致率、结构有效率（`rebuttal_to` 合法且非自攻）、论点被攻击覆盖率、攻击被回应率、复读最大相似度、近似复读轮次率、平均每轮耗时、首 token 延迟、裁判平均分与分差等。
+
+真实 API 样例（2 场、每场 1 轮、2v1）：完成率 1.0，复读最大相似度均值 0.199，近似复读率 0.0，平均每轮耗时 1.897s，首 token 延迟 0.902s。详见 [评测样例](docs/evaluation_sample.md)。
+
 ## ⚠️ 已知局限
 
 - 复读检测使用字符 2-gram Jaccard（DeepSeek 暂无公开 embedding 接口），只能识别字面重复；
@@ -268,6 +290,7 @@ $env:SMOKE_BASE='http://127.0.0.1:8000'
 - 内置 5 个角色（4 位辩手 + 1 位主持），其余角色通过开放角色工坊添加；
 - 开放角色由 DeepSeek 按模型知识生成，未接入搜索 API，人物细节可能存在偏差，需由用户确认/修改；
 - 角色仅限已故历史人物、神话人物、公有领域虚构角色、已故名人；仍在世真人会被拒绝（模型判断 + 用户确认）；
+- 评测指标以启发式为主（2-gram 复读、反驳边覆盖等），不等于语义级质量评估；样例评测场次也较少，仅供趋势参考；
 - 角色为 AI 演绎，非真实历史人物原话；生成内容仅供娱乐与学习，不代表任何立场或事实判断。
 
 ## 🗺️ 后续计划
@@ -284,6 +307,7 @@ $env:SMOKE_BASE='http://127.0.0.1:8000'
 - [选题与方案设计](辞锋Witblade_选题与方案设计.md)
 - [开发日志与素材](开发日志与素材.md)
 - [更新日志](CHANGELOG.md)
+- [评测样例](docs/evaluation_sample.md)
 
 ## 📜 许可证
 

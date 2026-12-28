@@ -36,6 +36,7 @@ class DebateSession:
     personas: list[dict]
     created_at: float = field(default_factory=time.time)
     host: dict = field(default_factory=dict)
+    persist: bool = True
     claims: list[dict] = field(default_factory=list)
     attacks: list[dict] = field(default_factory=list)
     transcript: list[dict] = field(default_factory=list)
@@ -72,6 +73,8 @@ class DebateSession:
             self._persist()
 
     def _persist(self) -> None:
+        if not self.persist:
+            return
         try:
             storage.save_session(
                 session_id=self.session_id,
