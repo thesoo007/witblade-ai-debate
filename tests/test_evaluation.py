@@ -1,7 +1,7 @@
 """评测指标计算、聚合与前后对比测试。"""
 import asyncio
 
-from app import config, storage
+from app import config, orchestrator, storage
 from app.characters import build_cast
 from app.evaluation import (
     aggregate_metrics,
@@ -11,7 +11,7 @@ from app.evaluation import (
 from app.orchestrator import DebateSession
 
 
-def _mock_session(monkeypatch):
+def _mock_session(monkeypatch, semantic_check=False):
     monkeypatch.setattr(config, "MOCK", True)
     personas, host = build_cast(
         debater_ids=["socrates", "zhuangzi", "luxun"],
@@ -25,6 +25,7 @@ def _mock_session(monkeypatch):
         personas=personas,
         host=host,
         persist=False,
+        semantic_check=semantic_check,
     )
 
 
@@ -48,8 +49,44 @@ def test_metrics_from_mock_session(tmp_path, monkeypatch):
     assert m["attack_coverage"]["claims_attacked"] >= 1
     assert m["latency"]["avg_turn_seconds"] >= 0
     assert m["score"]["avg_total"] > 0
+    assert m["semantic"]["checks"] == 0
+    assert "answerable_attacks" in m["attack_coverage"]
     # persist=False：不写入历史库
     assert storage.load_session("eval_test") is None
+
+
+def test_semantic_check_counted(tmp_path, monkeypatch):
+    monkeypatch.setattr(storage, "DATA_DIR", tmp_path)
+    monkeypatch.setattr(storage, "DB_PATH", tmp_path / "test.db")
+    monkeypatch.setattr(storage, "_initialized", set())
+    storage.init_db()
+    session = _mock_session(monkeypatch, semantic_check=True)
+    asyncio.run(session.run())
+    assert session.semantic_checks == 9
+    assert session.semantic_rejections == 0
+    m = compute_session_metrics(session)
+    assert m["semantic"]["checks"] == 9
+    assert m["semantic"]["rejections"] == 0
+
+
+def test_semantic_failure_is_soft(tmp_path, monkeypatch):
+    """语义质检连续不通过时，重试一次后应接受，而不是让整场失败。"""
+    monkeypatch.setattr(storage, "DATA_DIR", tmp_path)
+    monkeypatch.setattr(storage, "DB_PATH", tmp_path / "test.db")
+    monkeypatch.setattr(storage, "_initialized", set())
+    storage.init_db()
+
+    async def always_fail(*args, **kwargs):
+        return {"passed": False, "issues": ["repetition"], "reason": "测试用拒绝"}
+
+    monkeypatch.setattr(orchestrator, "check_turn_quality", always_fail)
+    session = _mock_session(monkeypatch, semantic_check=True)
+    asyncio.run(session.run())
+    assert session.stage == "done"
+    assert len(session.transcript) == 9
+    assert session.semantic_rejections > 0
+    assert session.semantic_issues.get("repetition", 0) > 0
+    assert session.verdict is not None
 
 
 def test_aggregate_and_compare():

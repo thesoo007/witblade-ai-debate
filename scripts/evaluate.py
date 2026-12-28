@@ -64,6 +64,8 @@ async def run_eval(args) -> int:
             personas=personas,
             host=host,
             persist=False,
+            quality_checks=not args.no_quality,
+            semantic_check=args.semantic,
         )
         print(f"[{i + 1}/{args.runs}] {topic} ...", flush=True)
         await session.run()
@@ -75,7 +77,8 @@ async def run_eval(args) -> int:
             f"repetition_max={m['repetition']['max_similarity']} "
             f"attack_cov={m['attack_coverage']['claim_attack_coverage']} "
             f"avg_turn={m['latency']['avg_turn_seconds']}s "
-            f"score_avg={m['score']['avg_total']} best={m['score']['best_name']}",
+            f"score_avg={m['score']['avg_total']} best={m['score']['best_name']} "
+            f"semantic={m['semantic']['checks']}/{m['semantic']['rejections']}",
             flush=True,
         )
 
@@ -99,6 +102,8 @@ async def run_eval(args) -> int:
         "rounds": args.rounds,
         "cast": args.cast,
         "host": args.host,
+        "quality_checks": not args.no_quality,
+        "semantic_check": args.semantic,
         "topics": [r["topic"] for r in rows],
         "generated_at": time.strftime("%Y-%m-%d %H:%M:%S"),
     }
@@ -141,6 +146,12 @@ def main() -> int:
     parser.add_argument("--host", default="jiangwen", help="主持人 id")
     parser.add_argument("--topic", default="", help="只跑指定话题")
     parser.add_argument("--mock", action="store_true", help="离线 mock 模式")
+    parser.add_argument(
+        "--no-quality", action="store_true", help="关闭启发式质量检测（用于 A/B 对比）"
+    )
+    parser.add_argument(
+        "--semantic", action="store_true", help="开启 LLM 语义质检（每轮多一次调用）"
+    )
     parser.add_argument("--baseline", default="", help="上一份评测 JSON，用于对比")
     parser.add_argument("--out", default="exports/eval", help="报告输出目录")
     args = parser.parse_args()

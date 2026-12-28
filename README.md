@@ -20,6 +20,7 @@
 - 🤖 **AI 演绎标注**：角色基于公开资料由 AI 扮演，界面与导出均注明「非历史原话」
 - 🧑‍🎨 **开放角色工坊**：输入任意角色名，AI 生成人设卡草稿，可编辑确认后加入角色库（已故历史 / 神话 / 虚构 / 已故名人，禁止在世真人）
 - 📊 **评测体系**：批量评测脚本，输出指标报告（结构有效、复读、攻击覆盖、耗时等），支持与基线对比
+- 🧠 **语义级质检（可选）**：LLM 检查跑题 / 出戏 / 语义复读 / 反驳相关性；不通过最多重试 1 次，仍不通过则接受（软约束）
 - 🗣 **赛制**：开篇立论 → 自由辩论（1–3 轮可调）→ 结辩陈词 → 主持人点评
 - ⚡ **实时**：SSE 流式输出，逐字展示辩手发言
 - 🧠 **结构化协议**：每轮发言校验为 JSON（立场 / 论点 / 反驳对象 / 金句 / 置信度）
@@ -174,6 +175,7 @@ $env:MOCK='1'
 - **会话持久化与回放**：每场的关键节点（每轮完成、裁判、投票、结束）写入 SQLite，保存快照与完整事件流；`?replay=1` 可按原事件逐字回放。
 - **论点关系图**：纯前端 SVG 自绘，不依赖外部图表库，按辩手分列、按发言顺序排布，反驳关系用带箭头的曲线表示。
 - **评测体系**：从事件流计算完成率、重试、立场一致、结构有效、攻击覆盖、复读、耗时等指标，批量评测并支持基线对比。
+- **语义级质检**：可选开关（前端「深度质检」/ 评测 `--semantic`），用 LLM 检查跑题、出戏、语义复读与反驳相关性；软约束，最多重试一次，失败时按通过处理，不阻断整场辩论。
 
 ## 🔌 API
 
@@ -203,6 +205,7 @@ $env:MOCK='1'
 │   ├── characters.py     # 角色库与阵容解析
 │   ├── character_gen.py  # 开放角色人设卡生成
 │   ├── evaluation.py     # 评测指标与报告
+│   ├── quality.py        # 语义级质检（LLM）
 │   ├── personas.py       # 话题池
 │   ├── prompts.py        # 人格 / 发言 / 裁判提示词
 │   ├── models.py         # pydantic 结构校验
@@ -223,7 +226,7 @@ $env:MOCK='1'
 │   ├── smoke_test.py         # 端到端冒烟测试
 │   ├── ui_screenshot.mjs     # 无头浏览器截图 / UI 验收
 │   └── ui_character_test.mjs # 开放角色弹窗的 UI 验收
-├── tests/                # pytest 单元测试（characters / character_gen / evaluation / security / storage / orchestrator）
+├── tests/                # pytest 单元测试（characters / character_gen / evaluation / quality / security / storage / orchestrator）
 ├── docs/assets/          # README 截图
 ├── data/                 # 运行时 SQLite 数据库（已 .gitignore）
 ├── run.py                # 启动脚本
@@ -271,16 +274,21 @@ $env:SMOKE_BASE='http://127.0.0.1:8000'
 # 离线跑通评测流程（不消耗 API）
 $env:MOCK='1'; .\.venv\Scripts\python.exe scripts\evaluate.py --runs 3 --rounds 1 --cast 2v1 --out exports\eval
 
-# 真实 API 评测
-.\.venv\Scripts\python.exe scripts\evaluate.py --runs 2 --rounds 1 --cast 2v1 --out exports\eval
+# 真实 API 评测（可选开启语义质检）
+.\.venv\Scripts\python.exe scripts\evaluate.py --runs 2 --rounds 1 --cast 2v1 --semantic --out exports\eval
+
+# 关闭启发式质量检测，做 A/B 对比
+.\.venv\Scripts\python.exe scripts\evaluate.py --runs 2 --rounds 1 --cast 2v1 --no-quality --out exports\eval
 
 # 与上一份报告对比
 .\.venv\Scripts\python.exe scripts\evaluate.py --runs 2 --rounds 1 --cast 2v1 --out exports\eval --baseline exports\eval\eval_xxxx.json
 ```
 
-评测输出 JSON + Markdown 报告，指标包括：完成率、自动重试次数/率、立场一致率、结构有效率（`rebuttal_to` 合法且非自攻）、论点被攻击覆盖率、攻击被回应率、复读最大相似度、近似复读轮次率、平均每轮耗时、首 token 延迟、裁判平均分与分差等。
+评测输出 JSON + Markdown 报告，指标包括：完成率、自动重试次数/率、立场一致率、结构有效率（`rebuttal_to` 合法且非自攻）、可攻击论点覆盖率、攻击被回应率、可回应攻击被回应率、复读最大相似度、近似复读轮次率、平均每轮耗时、首 token 延迟、裁判平均分与分差、语义质检次数/拒绝率与问题分布等。
 
-真实 API 样例（2 场、每场 1 轮、2v1）：完成率 1.0，复读最大相似度均值 0.199，近似复读率 0.0，平均每轮耗时 1.897s，首 token 延迟 0.902s。详见 [评测样例](docs/evaluation_sample.md)。
+真实 API 样例（2 场、每场 1 轮、2v1，开启语义质检）：完成率 1.0，复读最大相似度均值 0.131（2-gram），语义质检拒绝率 0.345（问题分布全部为 `repetition`），可攻击论点覆盖率 0.667，平均每轮耗时 4.107s。详见 [评测样例](docs/evaluation_sample.md)。
+
+> 语义质检为可选开关（前端「深度质检」/ 评测 `--semantic`），每轮会多一次模型调用；不通过时最多重试 1 次，仍不通过则接受该发言，避免整场辩论中断。
 
 ## ⚠️ 已知局限
 
@@ -291,6 +299,7 @@ $env:MOCK='1'; .\.venv\Scripts\python.exe scripts\evaluate.py --runs 3 --rounds 
 - 开放角色由 DeepSeek 按模型知识生成，未接入搜索 API，人物细节可能存在偏差，需由用户确认/修改；
 - 角色仅限已故历史人物、神话人物、公有领域虚构角色、已故名人；仍在世真人会被拒绝（模型判断 + 用户确认）；
 - 评测指标以启发式为主（2-gram 复读、反驳边覆盖等），不等于语义级质量评估；样例评测场次也较少，仅供趋势参考；
+- 语义质检由模型判断，可能误判且会增加延迟/成本（每轮多一次调用）；它默认关闭，且失败时按通过处理，保证辩论不中断；
 - 角色为 AI 演绎，非真实历史人物原话；生成内容仅供娱乐与学习，不代表任何立场或事实判断。
 
 ## 🗺️ 后续计划

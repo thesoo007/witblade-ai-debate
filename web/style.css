@@ -201,6 +201,23 @@ body {
   flex-wrap: wrap;
 }
 
+.toggle-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 12px;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--ink-soft);
+  cursor: pointer;
+}
+
+.toggle-line input {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--red);
+}
+
 .btn {
   cursor: pointer;
   font-family: inherit;

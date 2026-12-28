@@ -1139,6 +1139,7 @@
       debater_ids: state.debaterIds.slice(),
       sides: state.debaterIds.map((id) => state.sides[id] || 'pro'),
       host_id: state.hostId,
+      semantic_check: $('semanticToggle').checked,
     };
     $('startBtn').disabled = true;
     setStatus('创建中…', 'live');

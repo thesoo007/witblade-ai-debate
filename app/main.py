@@ -57,6 +57,7 @@ class CreateIn(BaseModel):
     debater_ids: list[str] = []
     sides: list[str] = []
     host_id: str = ""
+    semantic_check: bool = False
 
 
 class VoteIn(BaseModel):
@@ -161,6 +162,7 @@ async def new_session(body: CreateIn):
             debater_ids=body.debater_ids,
             host_id=body.host_id,
             sides=body.sides,
+            semantic_check=body.semantic_check,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -171,6 +173,7 @@ async def new_session(body: CreateIn):
         "personas": session.personas,
         "host": session.host,
         "mock": config.MOCK,
+        "semantic_check": session.semantic_check,
     }
 
 

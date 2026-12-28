@@ -11,6 +11,7 @@ from . import config, llm, mock, storage
 from .characters import build_cast
 from .models import TurnOut, VerdictOut
 from .prompts import SIDE_CN, STAGE_CN, build_judge_messages, build_turn_messages
+from .quality import check_turn_quality
 from .security import sanitize_heckle
 from .utils import (
     char_bigrams,
@@ -37,6 +38,11 @@ class DebateSession:
     created_at: float = field(default_factory=time.time)
     host: dict = field(default_factory=dict)
     persist: bool = True
+    quality_checks: bool = True
+    semantic_check: bool = False
+    semantic_checks: int = 0
+    semantic_rejections: int = 0
+    semantic_issues: dict[str, int] = field(default_factory=dict)
     claims: list[dict] = field(default_factory=list)
     attacks: list[dict] = field(default_factory=list)
     transcript: list[dict] = field(default_factory=list)
@@ -100,6 +106,11 @@ class DebateSession:
             created_at=float(snapshot.get("created_at", time.time())),
         )
         session.host = dict(snapshot.get("host") or {})
+        session.quality_checks = bool(snapshot.get("quality_checks", True))
+        session.semantic_check = bool(snapshot.get("semantic_check", False))
+        session.semantic_checks = int(snapshot.get("semantic_checks", 0) or 0)
+        session.semantic_rejections = int(snapshot.get("semantic_rejections", 0) or 0)
+        session.semantic_issues = dict(snapshot.get("semantic_issues") or {})
         session.claims = list(snapshot.get("claims") or [])
         session.attacks = list(snapshot.get("attacks") or [])
         session.transcript = list(snapshot.get("transcript") or [])
@@ -163,6 +174,11 @@ class DebateSession:
             "done": self.done,
             "personas": self.personas,
             "host": self.host,
+            "quality_checks": self.quality_checks,
+            "semantic_check": self.semantic_check,
+            "semantic_checks": self.semantic_checks,
+            "semantic_rejections": self.semantic_rejections,
+            "semantic_issues": self.semantic_issues,
             "transcript": self.transcript,
             "claims": self.claims,
             "attacks": self.attacks,
@@ -232,6 +248,8 @@ class DebateSession:
 
     # ------------------------------------------------------------------ 校验
     def _validate_turn(self, turn: TurnOut, persona: dict, stage: str) -> Optional[str]:
+        if not self.quality_checks:
+            return None
         if turn.stance != persona["side"]:
             return f"立场错误：你必须站在{SIDE_CN[persona['side']]}立场"
         if turn.stage != stage:
@@ -272,6 +290,7 @@ class DebateSession:
 
     async def _generate_turn(self, persona: dict, stage: str) -> TurnOut:
         last_error: Optional[str] = None
+        semantic_failures = 0
         ledger_text = self._ledger_text()
         recent_text = self._recent_text()
         for attempt in range(MAX_ATTEMPTS):
@@ -303,6 +322,32 @@ class DebateSession:
                 if error:
                     last_error = error
                     continue
+                if self.semantic_check:
+                    result = await check_turn_quality(
+                        persona,
+                        self.topic,
+                        turn.model_dump(),
+                        recent_text=recent_text,
+                        ledger_text=ledger_text,
+                    )
+                    self.semantic_checks += 1
+                    if not result.get("passed", True):
+                        self.semantic_rejections += 1
+                        semantic_failures += 1
+                        for issue in (result.get("issues") or ["unknown"]):
+                            key = str(issue)
+                            self.semantic_issues[key] = (
+                                self.semantic_issues.get(key, 0) + 1
+                            )
+                        issues = "、".join(result.get("issues") or []) or "未通过"
+                        reason = result.get("reason") or ""
+                        last_error = f"语义质检未通过（{issues}）" + (
+                            f"：{reason}" if reason else ""
+                        )
+                        if semantic_failures >= 2:
+                            # 语义质检是软约束：重试一次后接受，避免整场辩论失败
+                            return turn
+                        continue
                 return turn
             except Exception as exc:  # 网络错误 / JSON 校验失败 / 解析失败
                 last_error = f"{type(exc).__name__}: {exc}"
@@ -458,6 +503,8 @@ class DebateSession:
                     "personas": self.personas,
                     "host": self.host,
                     "mock": config.MOCK,
+                    "quality_checks": self.quality_checks,
+                    "semantic_check": self.semantic_check,
                 }
             )
             await self._opening()
@@ -552,6 +599,8 @@ def create_session(
     debater_ids: list[str] | None = None,
     host_id: str | None = None,
     sides: list[str] | None = None,
+    semantic_check: bool = False,
+    quality_checks: bool = True,
 ) -> DebateSession:
     personas, host = build_cast(
         debater_ids=debater_ids, sides=sides, host_id=host_id
@@ -563,6 +612,8 @@ def create_session(
         rounds=rounds,
         personas=personas,
         host=host,
+        semantic_check=semantic_check,
+        quality_checks=quality_checks,
     )
     SESSIONS[session_id] = session
     session._persist()
