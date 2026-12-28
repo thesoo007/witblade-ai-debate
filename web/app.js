@@ -438,9 +438,9 @@
       const resp = await fetch(`/api/session/${state.sessionId}/export?format=${format}`);
       const data = await resp.json();
       if (format === 'json') {
-        download(`AI奇葩圆桌_${state.sessionId}.json`, JSON.stringify(data, null, 2));
+        download(`辞锋Witblade_${state.sessionId}.json`, JSON.stringify(data, null, 2));
       } else {
-        download(data.filename || `AI奇葩圆桌_${state.sessionId}.md`, data.content || '');
+        download(data.filename || `辞锋Witblade_${state.sessionId}.md`, data.content || '');
       }
       showToast('已导出');
     } catch (err) {

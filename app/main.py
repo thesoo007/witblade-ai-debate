@@ -17,7 +17,7 @@ from .personas import TOPICS, random_topic
 ROOT = Path(__file__).resolve().parent.parent
 WEB = ROOT / "web"
 
-app = FastAPI(title="AI 奇葩圆桌")
+app = FastAPI(title="辞锋 Witblade")
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
@@ -131,7 +131,7 @@ async def export(sid: str, format: str = "md"):
         return JSONResponse(session.snapshot())
     return JSONResponse(
         {
-            "filename": f"AI奇葩圆桌_{session.session_id}.md",
+            "filename": f"辞锋Witblade_{session.session_id}.md",
             "content": session.export_markdown(),
         }
     )

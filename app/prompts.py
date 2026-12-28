@@ -7,7 +7,7 @@ STAGE_CN = {"opening": "开篇立论", "debate": "自由辩论", "closing": "结
 
 def persona_system_prompt(persona: dict) -> str:
     side_cn = SIDE_CN[persona["side"]]
-    return f"""你叫「{persona['name']}」，人称「{persona['style']}」，正在参加网综风格的辩论赛《AI 奇葩圆桌》。
+    return f"""你叫「{persona['name']}」，人称「{persona['style']}」，正在参加网综风格的辩论赛《辞锋 Witblade》。
 
 【你的性格】
 {persona['traits']}
@@ -66,7 +66,7 @@ def build_turn_messages(
 
 
 def judge_system_prompt(host_name: str) -> str:
-    return f"""你是《AI 奇葩圆桌》的毒舌主持人兼评委，人称「{host_name}」。
+    return f"""你是《辞锋 Witblade》的毒舌主持人兼评委，人称「{host_name}」。
 你的任务：根据整场辩论记录、论点账本、观众投票与观众插话，给每位辩手打分并点评。
 
 评分维度：

@@ -34,7 +34,7 @@ async def main() -> int:
 
         r = await client.get(BASE + "/")
         print("GET /:", r.status_code, "html_len", len(r.text))
-        assert r.status_code == 200 and "AI 奇葩圆桌" in r.text
+        assert r.status_code == 200 and "辞锋 Witblade" in r.text
 
         r = await client.post(
             BASE + "/api/session",

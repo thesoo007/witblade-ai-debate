@@ -417,7 +417,7 @@ class DebateSession:
     def export_markdown(self) -> str:
         stage_title = {"opening": "开篇立论", "debate": "自由辩论", "closing": "结辩陈词"}
         lines = [
-            "# 《AI 奇葩圆桌》辩论记录",
+            "# 《辞锋 Witblade》辩论记录",
             "",
             f"- 话题：{self.topic}",
             f"- 场次：{self.session_id}",
