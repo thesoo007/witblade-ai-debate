@@ -1,0 +1,223 @@
+# 🎭 AI 奇葩圆桌
+
+> 让 3 位 AI 辩手 + 1 位毒舌主持人围绕脑洞话题开吵的互动娱乐应用。
+
+![辩论界面与结算卡](docs/assets/ui_debate.png)
+
+一个基于 **DeepSeek** 与**多智能体编排**的辩论综艺网页应用：输入一个脑洞话题（如「豆腐脑该吃甜的还是咸的？」），3 位性格鲜明的 AI 辩手就会围绕它开吵，主持人打分点评，观众还能投票、插话。
+
+它并不只是简单地多次调用 API：每轮发言都被要求输出结构化 JSON，后端维护**论点账本 + 反驳关系图**，并用它驱动**发言权调度**、**质量检测**和**裁判评分**。
+
+## ✨ 功能
+
+- 🎯 **话题**：内置脑洞话题池随机抽签，或自定义输入
+- 🎙 **辩手**：3 位固定人格（杠精本精 / 段子手阿强 / 理中客本客）+ 主持人
+- 🗣 **赛制**：开篇立论 → 自由辩论（1–3 轮可调）→ 结辩陈词 → 主持人点评
+- ⚡ **实时**：SSE 流式输出，逐字展示辩手发言
+- 🧠 **结构化协议**：每轮发言校验为 JSON（立场 / 论点 / 反驳对象 / 金句 / 置信度）
+- 📒 **论点账本**：记录每条反驳边，被反驳的人优先回应
+- 🔁 **质量检测**：格式、立场、针对性、复读检测，失败自动重试
+- 🗳 **观众互动**：投票（支持 / 反对 / 笑死）+ 插话，插话进入下一轮上下文
+- 📦 **归档**：一键导出本场 Markdown / JSON
+- 🧪 **离线 mock**：断网也能演示
+
+## 🧱 技术栈
+
+| 层 | 选型 |
+|---|---|
+| 后端 | Python 3.10+ / FastAPI / httpx |
+| 模型 | DeepSeek `deepseek-chat`（OpenAI 兼容接口，流式 + JSON 输出） |
+| 前端 | 原生 HTML / CSS / JS 单页，无构建步骤 |
+| 通信 | SSE（服务端推送）+ REST |
+| 存储 | 进程内存（演示够用，暂未接数据库） |
+
+## 🏗️ 架构
+
+```mermaid
+flowchart LR
+    A[浏览器单页<br/>HTML/CSS/JS] -->|REST: 创建会话 / 投票 / 插话| B[FastAPI 后端]
+    B -->|SSE 流式事件| A
+    B --> C[辩论编排器]
+    C --> D[DeepSeek API<br/>流式 + JSON 输出]
+    C --> E[论点账本 / 反驳关系]
+    C --> F[质量检测与重试]
+```
+
+一次辩论的流程：
+
+```mermaid
+sequenceDiagram
+    participant U as 观众
+    participant F as 前端
+    participant B as FastAPI
+    participant L as DeepSeek
+    U->>F: 输入话题，点击开始
+    F->>B: POST /api/session
+    loop 立论 / 自由辩论 / 结辩
+        B->>L: 辩手发言（JSON，流式）
+        L-->>B: JSON 片段
+        B-->>F: SSE: turn_token / turn_done
+        U->>B: 投票 / 插话
+    end
+    B->>L: 裁判评分
+    B-->>F: SSE: verdict / done
+```
+
+## 🚀 快速开始
+
+### 0. 获取代码
+
+```bash
+git clone https://github.com/<你的GitHub用户名>/<仓库名>.git
+cd <仓库名>
+```
+
+### 1. 准备环境
+
+需要 Python 3.10 及以上，以及一个 DeepSeek API Key（[platform.deepseek.com](https://platform.deepseek.com)）。
+
+```powershell
+# Windows PowerShell
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+```
+
+```bash
+# macOS / Linux
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+```
+
+### 2. 配置 API Key
+
+复制 `.env.example` 为 `.env`，填入自己的 Key：
+
+```powershell
+Copy-Item .env.example .env
+```
+
+```env
+DEEPSEEK_API_KEY=你的DeepSeek密钥
+```
+
+> Key 只在后端使用，不会进入前端、日志或导出文件；`.env` 已被 `.gitignore` 忽略。
+
+### 3. 启动
+
+```powershell
+.\.venv\Scripts\python.exe run.py
+```
+
+打开 <http://127.0.0.1:8000>。
+
+离线演示（不调用真实 API）：
+
+```powershell
+$env:MOCK='1'
+.\.venv\Scripts\python.exe run.py
+```
+
+## 🎮 使用流程
+
+1. 在左侧输入话题，或点「抽个话题」，选好轮数；
+2. 点「开始辩论」，右侧实时出现辩手发言；
+3. 随时点投票按钮，或在底部输入框「插话」；
+4. 全部辩手发言完后，主持人给出评分、金句榜和最佳辩手；
+5. 点「导出 Markdown / JSON」保存本场记录。
+
+## 🧠 技术亮点
+
+- **结构化多智能体协议**：每位辩手每轮返回 JSON（`claim` / `argument` / `rebuttal_to` / `one_liner` / `confidence`），后端用 pydantic 校验。
+- **论点账本 + 反驳图**：每条论点有唯一 id，每次反驳记录一条边；账本是共享状态，供辩手、调度器和裁判共同使用。
+- **动态发言权调度**：每轮每位辩手发言一次，但轮内顺序按「谁被反驳、谁先回应」动态决定。
+- **质量检测与自修复**：校验 JSON 格式、立场一致、`rebuttal_to` 真实存在且非攻击自己；用字符 2-gram Jaccard 做复读检测。失败则带反馈重试（最多 3 次）。
+- **流式 JSON 的增量提取**：模型流式吐出的是 JSON 片段，`app/utils.py` 会实时抽出 `argument` 字段的文字增量，前端看到的是逐字长出来的纯文本，而不是花括号。
+
+## 🔌 API
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | `/api/health` | 健康检查 |
+| GET | `/api/topics` | 内置话题池 |
+| POST | `/api/session` | 创建会话 `{topic, rounds}` |
+| GET | `/api/session/{id}/stream` | SSE 事件流（连接后自动开始） |
+| POST | `/api/session/{id}/vote` | 投票 `{choice: pro\|con\|laugh}` |
+| POST | `/api/session/{id}/heckle` | 插话 `{text}` |
+| GET | `/api/session/{id}/state` | 当前状态快照 |
+| GET | `/api/session/{id}/export?format=md\|json` | 导出记录 |
+
+## 📁 项目结构
+
+```text
+.
+├── app/
+│   ├── config.py         # 读取 .env / 环境变量
+│   ├── llm.py            # DeepSeek 客户端（流式 + JSON）
+│   ├── personas.py       # 辩手人格、话题池
+│   ├── prompts.py        # 人格 / 发言 / 裁判提示词
+│   ├── models.py         # pydantic 结构校验
+│   ├── utils.py          # JSON 解析、增量字段提取、相似度
+│   ├── mock.py           # 离线 mock 数据
+│   ├── orchestrator.py   # 编排器：调度 / 账本 / 质量检测 / 导出
+│   └── main.py           # FastAPI 入口与接口
+├── web/
+│   ├── index.html
+│   ├── style.css
+│   └── app.js
+├── scripts/
+│   ├── validate_deepseek.py  # 验证 key、JSON 模式、流式
+│   ├── cli_debate.py         # 命令行跑一场辩论
+│   ├── smoke_test.py         # 端到端冒烟测试
+│   └── ui_screenshot.mjs     # 无头浏览器截图 / UI 验收
+├── docs/assets/          # README 截图
+├── run.py                # 启动脚本
+├── requirements.txt
+├── .env.example
+└── README.md
+```
+
+## ⚙️ 配置项
+
+| 环境变量 | 默认值 | 说明 |
+|---|---|---|
+| `DEEPSEEK_API_KEY` | — | 必填，DeepSeek API Key |
+| `DEEPSEEK_BASE_URL` | `https://api.deepseek.com` | 接口地址（可换兼容服务） |
+| `DEEPSEEK_MODEL` | `deepseek-chat` | 模型名 |
+| `MOCK` | `0` | 设为 `1` 使用离线 mock 模式 |
+| `HOST_NAME` | `毒舌主持人` | 主持人名字 |
+| `DEBATE_ROUNDS` | `2` | 默认自由辩论轮数 |
+| `HOST` / `PORT` | `127.0.0.1` / `8000` | 服务监听地址 |
+
+## ✅ 验证
+
+```powershell
+# 验证 API Key、JSON 模式、流式
+.\.venv\Scripts\python.exe scripts\validate_deepseek.py
+
+# 命令行跑一场真实辩论（可设 ROUNDS / TOPIC）
+.\.venv\Scripts\python.exe scripts\cli_debate.py
+
+# 服务端冒烟测试（先启动服务）
+$env:SMOKE_BASE='http://127.0.0.1:8000'
+.\.venv\Scripts\python.exe scripts\smoke_test.py
+```
+
+## ⚠️ 已知局限
+
+- 复读检测使用字符 2-gram Jaccard（DeepSeek 暂无公开 embedding 接口），只能识别字面重复；
+- 会话状态存在进程内存里，重启服务即清空；
+- 3 位辩手默认按 2 正 1 反分配立场，可在 `app/personas.py` 调整；
+- 生成内容仅为娱乐性质，不代表任何立场或事实判断。
+
+## 🗺️ 后续计划
+
+- 论点账本 / 反驳关系图可视化
+- 观众作为「第四位辩手」完整参赛
+- 语音播报与分享图
+- 会话持久化
+
+## 📄 相关文档
+
+- [选题与方案设计](AI奇葩圆桌_选题与方案设计.md)
+- [开发日志与素材](开发日志与素材.md)

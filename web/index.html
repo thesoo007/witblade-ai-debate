@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>AI 奇葩圆桌 · 嘴炮辩论综艺</title>
+  <link rel="stylesheet" href="/static/style.css" />
+</head>
+<body>
+  <div class="bg-glow"></div>
+
+  <header class="topbar">
+    <div class="brand">
+      <span class="logo">🎭</span>
+      <div>
+        <div class="title">AI 奇葩圆桌</div>
+        <div class="subtitle">嘴炮辩论综艺 · 人机斗嘴现场</div>
+      </div>
+    </div>
+    <div class="top-right">
+      <span id="modeBadge" class="badge hidden"></span>
+      <button id="newBtn" class="btn ghost hidden">🔄 再来一局</button>
+    </div>
+  </header>
+
+  <main class="layout">
+    <aside class="side">
+      <section class="card">
+        <h2>🎯 本局话题</h2>
+        <input id="topicInput" class="input" placeholder="输入一个脑洞话题，或点抽签…" maxlength="80" />
+        <div class="row gap">
+          <button id="drawBtn" class="btn">🎲 抽个话题</button>
+          <label class="rounds-label">轮数
+            <select id="roundsSelect" class="select">
+              <option value="1">1 轮</option>
+              <option value="2" selected>2 轮</option>
+              <option value="3">3 轮</option>
+            </select>
+          </label>
+        </div>
+        <button id="startBtn" class="btn primary big">▶ 开始辩论</button>
+      </section>
+
+      <section class="card">
+        <h2>🎙 辩手阵容</h2>
+        <div id="personas" class="personas">
+          <div class="placeholder">开局后揭晓</div>
+        </div>
+      </section>
+
+      <section class="card">
+        <h2>🗳 观众投票</h2>
+        <div class="vote-btns">
+          <button class="vote-btn pro" data-vote="pro">😤 支持正方 <span id="vPro">0</span></button>
+          <button class="vote-btn con" data-vote="con">🤬 支持反方 <span id="vCon">0</span></button>
+          <button class="vote-btn laugh" data-vote="laugh">😂 笑死 <span id="vLaugh">0</span></button>
+        </div>
+      </section>
+
+      <section class="card">
+        <h2>📦 归档</h2>
+        <div class="row gap">
+          <button id="exportMd" class="btn">导出 Markdown</button>
+          <button id="exportJson" class="btn">导出 JSON</button>
+        </div>
+      </section>
+    </aside>
+
+    <section class="stage">
+      <div class="stage-head">
+        <div class="stage-label" id="stageLabel">等待开场…</div>
+        <div class="stage-status">
+          <span id="statusDot" class="dot"></span>
+          <span id="statusText">待机</span>
+        </div>
+      </div>
+
+      <div id="feed" class="feed">
+        <div class="empty">
+          <div class="empty-emoji">🎙️</div>
+          <div>输入一个脑洞话题，点「开始辩论」</div>
+          <div class="empty-sub">3 位 AI 辩手 + 1 位毒舌主持人，现场吵起来</div>
+        </div>
+      </div>
+
+      <div class="heckle-bar">
+        <input id="heckleInput" class="input" placeholder="观众插话：喊一句 / 问一句，辩手下一轮会回应…" maxlength="80" />
+        <button id="heckleBtn" class="btn primary">📣 插话</button>
+      </div>
+    </section>
+  </main>
+
+  <div id="toast" class="toast hidden"></div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

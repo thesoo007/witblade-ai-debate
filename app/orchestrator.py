@@ -1,0 +1,476 @@
+"""辩论编排器：多智能体调度、论点账本、质量检测、SSE 事件广播。"""
+from __future__ import annotations
+
+import asyncio
+import time
+from dataclasses import dataclass, field
+from typing import Optional
+
+from . import config, llm, mock
+from .models import TurnOut, VerdictOut
+from .personas import make_personas  # noqa: F401  (导出给 main 用)
+from .prompts import SIDE_CN, STAGE_CN, build_judge_messages, build_turn_messages
+from .utils import (
+    char_bigrams,
+    extract_json_object,
+    extract_string_field_prefix,
+    jaccard,
+)
+
+REPETITION_THRESHOLD = 0.72
+MAX_ATTEMPTS = 3
+
+# 运行中的会话（内存存储，演示够用）
+SESSIONS: dict[str, "DebateSession"] = {}
+
+
+@dataclass
+class DebateSession:
+    session_id: str
+    topic: str
+    rounds: int
+    personas: list[dict]
+    claims: list[dict] = field(default_factory=list)
+    attacks: list[dict] = field(default_factory=list)
+    transcript: list[dict] = field(default_factory=list)
+    votes: dict[str, int] = field(default_factory=lambda: {"pro": 0, "con": 0, "laugh": 0})
+    heckles: list[str] = field(default_factory=list)
+    verdict: Optional[dict] = None
+    events: list[dict] = field(default_factory=list)
+    subscribers: set = field(default_factory=set)
+    started: bool = False
+    done: bool = False
+    stage: str = "waiting"
+    last_speaker: Optional[str] = None
+    task: Optional[asyncio.Task] = None
+
+    # ------------------------------------------------------------------ 事件
+    def emit(self, event: dict) -> None:
+        event = dict(event)
+        event.setdefault("index", len(self.events))
+        event.setdefault("ts", time.time())
+        self.events.append(event)
+        for queue in list(self.subscribers):
+            try:
+                queue.put_nowait(event)
+            except Exception:
+                pass
+
+    def ensure_started(self) -> None:
+        if self.task is None:
+            self.task = asyncio.create_task(self.run())
+
+    async def subscribe(self):
+        queue: asyncio.Queue = asyncio.Queue()
+        start_index = len(self.events)
+        self.subscribers.add(queue)
+        try:
+            done_replayed = False
+            for event in self.events[:start_index]:
+                yield event
+                if event.get("type") == "done":
+                    done_replayed = True
+            if done_replayed:
+                return
+            self.ensure_started()
+            while True:
+                event = await queue.get()
+                yield event
+                if event.get("type") == "done":
+                    return
+        finally:
+            self.subscribers.discard(queue)
+
+    # ------------------------------------------------------------------ 互动
+    def add_vote(self, choice: str) -> dict:
+        if choice not in self.votes:
+            raise ValueError("投票选项只能是 pro / con / laugh")
+        self.votes[choice] += 1
+        self.emit({"type": "vote_update", "votes": dict(self.votes)})
+        return dict(self.votes)
+
+    def add_heckle(self, text: str) -> None:
+        text = (text or "").strip()[:80]
+        if not text:
+            raise ValueError("插话内容不能为空")
+        self.heckles.append(text)
+        self.emit({"type": "heckle_new", "text": text})
+
+    # ------------------------------------------------------------------ 快照
+    def snapshot(self) -> dict:
+        return {
+            "session_id": self.session_id,
+            "topic": self.topic,
+            "rounds": self.rounds,
+            "stage": self.stage,
+            "done": self.done,
+            "personas": self.personas,
+            "transcript": self.transcript,
+            "claims": self.claims,
+            "attacks": self.attacks,
+            "votes": self.votes,
+            "heckles": self.heckles,
+            "verdict": self.verdict,
+        }
+
+    # ------------------------------------------------------------------ 文本
+    def _ledger_text(self) -> str:
+        if not self.claims:
+            return ""
+        lines = []
+        for claim in self.claims:
+            related = [a for a in self.attacks if a["target_claim"] == claim["id"]]
+            if any(not a["answered"] for a in related):
+                status = "被攻击·待回应"
+            elif related:
+                status = "已被回应"
+            else:
+                status = "未被攻击"
+            lines.append(
+                f"{claim['id']} | {claim['speaker_name']} | "
+                f"{SIDE_CN[claim['side']]} | {claim['text']} | {status}"
+            )
+        return "\n".join(lines)
+
+    def _recent_text(self, n: int = 4) -> str:
+        recent = self.transcript[-n:]
+        return "\n".join(
+            f"[{STAGE_CN.get(t['stage'], t['stage'])}] {t['speaker_name']}"
+            f"（{SIDE_CN[t['side']]}）：{t['argument']}"
+            for t in recent
+        )
+
+    def _transcript_text(self) -> str:
+        return "\n".join(
+            f"[{STAGE_CN.get(t['stage'], t['stage'])}] {t['speaker_name']}"
+            f"（{SIDE_CN[t['side']]}）：{t['argument']}　金句：{t.get('one_liner', '')}"
+            for t in self.transcript
+        )
+
+    # ------------------------------------------------------------------ 调度
+    def _pending_by_debater(self) -> dict[str, list[str]]:
+        pending: dict[str, list[str]] = {}
+        for attack in self.attacks:
+            if attack["answered"]:
+                continue
+            pending.setdefault(attack["target_speaker"], []).append(attack["source_claim"])
+        return pending
+
+    def _pick_next_speaker(
+        self, round_counts: dict[str, int], last_speaker: Optional[str]
+    ) -> str:
+        """每轮每位辩手只发一次言；轮内顺序按"谁被反驳谁先回应"动态决定。"""
+        ids = [p["id"] for p in self.personas]
+        eligible = [d for d in ids if round_counts.get(d, 0) == 0]
+        pending = self._pending_by_debater()
+        candidates = [d for d in eligible if pending.get(d)]
+        if candidates:
+            candidates.sort(key=lambda d: (-len(pending[d]), ids.index(d)))
+        else:
+            candidates = eligible
+        if last_speaker in candidates and len(candidates) > 1:
+            candidates.remove(last_speaker)
+        return candidates[0]
+
+    # ------------------------------------------------------------------ 校验
+    def _validate_turn(self, turn: TurnOut, persona: dict, stage: str) -> Optional[str]:
+        if turn.stance != persona["side"]:
+            return f"立场错误：你必须站在{SIDE_CN[persona['side']]}立场"
+        if turn.stage != stage:
+            return f"stage 应为 {stage}"
+        if stage == "debate":
+            claim_ids = {c["id"] for c in self.claims}
+            if not turn.rebuttal_to:
+                return "自由辩论阶段必须把 rebuttal_to 填成论点账本里的一个具体论点 id"
+            if turn.rebuttal_to not in claim_ids:
+                return f"rebuttal_to={turn.rebuttal_to} 不在论点账本里，请从账本中选真实存在的 id"
+            target = next(c for c in self.claims if c["id"] == turn.rebuttal_to)
+            if target["speaker"] == persona["id"]:
+                return "不能攻击自己上一轮的论点，请回应对方的论点"
+        if not config.MOCK:
+            new_bigrams = char_bigrams(turn.claim + " " + turn.argument)
+            for prev in self.transcript:
+                old_bigrams = char_bigrams(prev["claim"] + " " + prev["argument"])
+                if jaccard(new_bigrams, old_bigrams) >= REPETITION_THRESHOLD:
+                    return "这段论述和之前某轮太像了，请换一个新的论点角度"
+        return None
+
+    # ------------------------------------------------------------------ 生成
+    async def _stream_turn(self, messages: list[dict], persona: dict, stage: str):
+        if config.MOCK:
+            variant = sum(
+                1 for t in self.transcript if t["speaker"] == persona["id"]
+            )
+            text = mock.mock_turn_text(
+                stage, persona, self.topic, self.claims,
+                len(self.transcript) + 1, variant,
+            )
+            for i in range(0, len(text), 8):
+                await asyncio.sleep(0.005)
+                yield text[i : i + 8]
+            return
+        async for chunk in llm.stream_json(messages):
+            yield chunk
+
+    async def _generate_turn(self, persona: dict, stage: str) -> TurnOut:
+        last_error: Optional[str] = None
+        ledger_text = self._ledger_text()
+        recent_text = self._recent_text()
+        for attempt in range(MAX_ATTEMPTS):
+            if attempt > 0:
+                self.emit({"type": "turn_reset"})
+            messages = build_turn_messages(
+                persona=persona,
+                topic=self.topic,
+                stage=stage,
+                ledger_text=ledger_text,
+                recent_text=recent_text,
+                votes=dict(self.votes),
+                heckles=list(self.heckles),
+                prev_error=last_error,
+            )
+            raw_parts: list[str] = []
+            sent = 0
+            try:
+                async for piece in self._stream_turn(messages, persona, stage):
+                    raw_parts.append(piece)
+                    raw = "".join(raw_parts)
+                    prefix = extract_string_field_prefix(raw, "argument")
+                    if len(prefix) > sent:
+                        self.emit({"type": "turn_token", "text": prefix[sent:]})
+                        sent = len(prefix)
+                raw = "".join(raw_parts)
+                turn = TurnOut.model_validate(extract_json_object(raw))
+                error = self._validate_turn(turn, persona, stage)
+                if error:
+                    last_error = error
+                    continue
+                return turn
+            except Exception as exc:  # 网络错误 / JSON 校验失败 / 解析失败
+                last_error = f"{type(exc).__name__}: {exc}"
+                continue
+        raise RuntimeError(f"辩手「{persona['name']}」发言生成失败：{last_error}")
+
+    def _record_turn(self, persona: dict, turn: TurnOut) -> dict:
+        claim_id = f"c{len(self.claims) + 1}"
+        claim = {
+            "id": claim_id,
+            "speaker": persona["id"],
+            "speaker_name": persona["name"],
+            "side": persona["side"],
+            "text": turn.claim,
+            "argument": turn.argument,
+        }
+        self.claims.append(claim)
+
+        if turn.rebuttal_to:
+            # 本轮是在回应"攻击过我方论点"的某个新论点 → 标记该攻击已被回应
+            for attack in self.attacks:
+                if (
+                    not attack["answered"]
+                    and attack["source_claim"] == turn.rebuttal_to
+                    and attack["target_speaker"] == persona["id"]
+                ):
+                    attack["answered"] = True
+
+            # 本轮发起的新攻击
+            target = next((c for c in self.claims if c["id"] == turn.rebuttal_to), None)
+            if target and target["speaker"] != persona["id"]:
+                self.attacks.append(
+                    {
+                        "id": f"a{len(self.attacks) + 1}",
+                        "from": persona["id"],
+                        "from_name": persona["name"],
+                        "target_claim": target["id"],
+                        "target_speaker": target["speaker"],
+                        "source_claim": claim_id,
+                        "answered": False,
+                    }
+                )
+        return claim
+
+    async def _run_turn(self, persona: dict, stage: str) -> dict:
+        self.emit(
+            {
+                "type": "turn_start",
+                "stage": stage,
+                "speaker": persona["id"],
+                "name": persona["name"],
+                "side": persona["side"],
+                "color": persona.get("color", "#ffffff"),
+            }
+        )
+        turn = await self._generate_turn(persona, stage)
+        claim = self._record_turn(persona, turn)
+        entry = {
+            "turn_no": len(self.transcript) + 1,
+            "claim_id": claim["id"],
+            "speaker": persona["id"],
+            "speaker_name": persona["name"],
+            "side": persona["side"],
+            "color": persona.get("color", "#ffffff"),
+            "stage": stage,
+            "claim": turn.claim,
+            "argument": turn.argument,
+            "rebuttal_to": turn.rebuttal_to,
+            "one_liner": turn.one_liner,
+            "confidence": turn.confidence,
+        }
+        self.transcript.append(entry)
+        self.emit({"type": "turn_done", "turn": entry})
+        return entry
+
+    # ------------------------------------------------------------------ 各阶段
+    async def _opening(self) -> None:
+        self.stage = "opening"
+        self.emit({"type": "stage", "stage": "opening", "label": STAGE_CN["opening"]})
+        for persona in self.personas:
+            await self._run_turn(persona, "opening")
+            self.last_speaker = persona["id"]
+
+    async def _free_debate(self) -> None:
+        self.stage = "debate"
+        for round_no in range(1, self.rounds + 1):
+            self.emit(
+                {
+                    "type": "stage",
+                    "stage": "debate",
+                    "label": f"{STAGE_CN['debate']} 第{round_no}轮",
+                    "round": round_no,
+                }
+            )
+            round_counts = {p["id"]: 0 for p in self.personas}
+            for _ in range(len(self.personas)):
+                speaker_id = self._pick_next_speaker(round_counts, self.last_speaker)
+                persona = next(p for p in self.personas if p["id"] == speaker_id)
+                await self._run_turn(persona, "debate")
+                round_counts[speaker_id] += 1
+                self.last_speaker = speaker_id
+
+    async def _closing(self) -> None:
+        self.stage = "closing"
+        self.emit({"type": "stage", "stage": "closing", "label": STAGE_CN["closing"]})
+        for persona in self.personas:
+            await self._run_turn(persona, "closing")
+            self.last_speaker = persona["id"]
+
+    async def _verdict(self) -> None:
+        self.stage = "verdict"
+        self.emit({"type": "stage", "stage": "verdict", "label": "主持人点评"})
+        messages = build_judge_messages(
+            topic=self.topic,
+            personas=self.personas,
+            transcript_text=self._transcript_text(),
+            ledger_text=self._ledger_text(),
+            votes=dict(self.votes),
+            heckles=list(self.heckles),
+            host_name=config.HOST_NAME,
+        )
+        last_error: Optional[str] = None
+        verdict_obj: Optional[VerdictOut] = None
+        for _ in range(2):
+            try:
+                if config.MOCK:
+                    text = mock.mock_verdict_text(self.personas, self.votes)
+                else:
+                    text = await llm.chat_json(messages)
+                verdict_obj = VerdictOut.model_validate(extract_json_object(text))
+                break
+            except Exception as exc:
+                last_error = f"{type(exc).__name__}: {exc}"
+        if verdict_obj is None:
+            raise RuntimeError(f"裁判结果生成失败：{last_error}")
+        for row in verdict_obj.scores:
+            if not row.total:
+                row.total = row.logic + row.eloquence + row.humor + row.presence
+        self.verdict = verdict_obj.model_dump()
+        self.emit({"type": "verdict", "verdict": self.verdict})
+
+    # ------------------------------------------------------------------ 主流程
+    async def run(self) -> None:
+        self.started = True
+        try:
+            self.emit(
+                {
+                    "type": "meta",
+                    "session_id": self.session_id,
+                    "topic": self.topic,
+                    "rounds": self.rounds,
+                    "personas": self.personas,
+                    "mock": config.MOCK,
+                    "host": config.HOST_NAME,
+                }
+            )
+            await self._opening()
+            await self._free_debate()
+            await self._closing()
+            await self._verdict()
+            self.stage = "done"
+        except Exception as exc:
+            self.emit({"type": "error", "message": str(exc)})
+            self.stage = "error"
+        finally:
+            self.done = True
+            self.emit({"type": "done"})
+
+    # ------------------------------------------------------------------ 导出
+    def export_markdown(self) -> str:
+        stage_title = {"opening": "开篇立论", "debate": "自由辩论", "closing": "结辩陈词"}
+        lines = [
+            "# 《AI 奇葩圆桌》辩论记录",
+            "",
+            f"- 话题：{self.topic}",
+            f"- 场次：{self.session_id}",
+            f"- 票数：支持 {self.votes['pro']} / 反对 {self.votes['con']} / 笑死 {self.votes['laugh']}",
+            f"- 导出时间：{time.strftime('%Y-%m-%d %H:%M:%S')}",
+            "",
+        ]
+        if self.heckles:
+            lines += ["## 观众插话", ""] + [f"- {h}" for h in self.heckles] + [""]
+        lines += ["## 辩论记录", ""]
+        for turn in self.transcript:
+            lines.append(
+                f"### [{stage_title.get(turn['stage'], turn['stage'])}] "
+                f"{turn['speaker_name']}（{SIDE_CN[turn['side']]}）"
+            )
+            lines.append("")
+            lines.append(f"**论点**：{turn['claim']}")
+            lines.append("")
+            lines.append(turn["argument"])
+            if turn.get("one_liner"):
+                lines.append("")
+                lines.append(f"> 金句：{turn['one_liner']}")
+            if turn.get("rebuttal_to"):
+                lines.append("")
+                lines.append(f"（回应 {turn['rebuttal_to']}）")
+            lines.append("")
+        if self.verdict:
+            lines += ["## 主持人点评", ""]
+            names = {p["id"]: p["name"] for p in self.personas}
+            lines.append(f"- 最佳辩手：{names.get(self.verdict.get('best_debater', ''), '—')}")
+            for row in self.verdict.get("scores", []):
+                lines.append(
+                    f"- {names.get(row['debater_id'], row['debater_id'])}："
+                    f"逻辑 {row.get('logic')} / 口才 {row.get('eloquence')} / "
+                    f"幽默 {row.get('humor')} / 控场 {row.get('presence')} / 总分 {row.get('total')}"
+                )
+            if self.verdict.get("golden_lines"):
+                lines += ["", "**金句榜**："] + [f"- {g}" for g in self.verdict["golden_lines"]]
+            if self.verdict.get("verdict"):
+                lines += ["", f"**裁决**：{self.verdict['verdict']}"]
+            if self.verdict.get("summary"):
+                lines += ["", f"**总结**：{self.verdict['summary']}"]
+            lines.append("")
+        return "\n".join(lines)
+
+
+def create_session(topic: str, rounds: int) -> DebateSession:
+    session_id = f"d{int(time.time() * 1000) % 100000000:08d}"
+    session = DebateSession(
+        session_id=session_id,
+        topic=topic,
+        rounds=rounds,
+        personas=make_personas(),
+    )
+    SESSIONS[session_id] = session
+    return session

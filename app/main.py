@@ -1,0 +1,149 @@
+"""FastAPI 入口：会话、SSE 流式、投票/插话、导出、静态前端。"""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+from fastapi import FastAPI, HTTPException
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
+
+from . import config
+from .orchestrator import SESSIONS, create_session
+from .personas import TOPICS, random_topic
+
+ROOT = Path(__file__).resolve().parent.parent
+WEB = ROOT / "web"
+
+app = FastAPI(title="AI 奇葩圆桌")
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+
+class CreateIn(BaseModel):
+    topic: str = ""
+    rounds: int = 0
+
+
+class VoteIn(BaseModel):
+    choice: str
+
+
+class HeckleIn(BaseModel):
+    text: str
+
+
+@app.get("/api/health")
+async def health():
+    return {
+        "ok": True,
+        "mock": config.MOCK,
+        "model": config.MODEL,
+        "has_key": bool(config.API_KEY),
+    }
+
+
+@app.get("/api/topics")
+async def topics():
+    return {"topics": TOPICS}
+
+
+@app.post("/api/session")
+async def new_session(body: CreateIn):
+    try:
+        config.ensure_key()
+    except RuntimeError as exc:
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+    topic = (body.topic or "").strip() or random_topic()
+    rounds = body.rounds or config.DEFAULT_ROUNDS
+    rounds = max(1, min(5, int(rounds)))
+    session = create_session(topic, rounds)
+    return {
+        "session_id": session.session_id,
+        "topic": session.topic,
+        "rounds": session.rounds,
+        "personas": session.personas,
+        "mock": config.MOCK,
+    }
+
+
+def _session(sid: str):
+    session = SESSIONS.get(sid)
+    if session is None:
+        raise HTTPException(status_code=404, detail="session not found")
+    return session
+
+
+@app.get("/api/session/{sid}/stream")
+async def stream(sid: str):
+    session = _session(sid)
+
+    async def gen():
+        async for event in session.subscribe():
+            yield f"data: {json.dumps(event, ensure_ascii=False)}\n\n"
+
+    return StreamingResponse(
+        gen(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "X-Accel-Buffering": "no",
+            "Connection": "keep-alive",
+        },
+    )
+
+
+@app.post("/api/session/{sid}/vote")
+async def vote(sid: str, body: VoteIn):
+    session = _session(sid)
+    try:
+        votes = session.add_vote(body.choice)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {"ok": True, "votes": votes}
+
+
+@app.post("/api/session/{sid}/heckle")
+async def heckle(sid: str, body: HeckleIn):
+    session = _session(sid)
+    try:
+        session.add_heckle(body.text)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {"ok": True}
+
+
+@app.get("/api/session/{sid}/state")
+async def state(sid: str):
+    return _session(sid).snapshot()
+
+
+@app.get("/api/session/{sid}/export")
+async def export(sid: str, format: str = "md"):
+    session = _session(sid)
+    if format == "json":
+        return JSONResponse(session.snapshot())
+    return JSONResponse(
+        {
+            "filename": f"AI奇葩圆桌_{session.session_id}.md",
+            "content": session.export_markdown(),
+        }
+    )
+
+
+if WEB.exists():
+    app.mount("/static", StaticFiles(directory=str(WEB)), name="static")
+
+
+@app.get("/")
+async def index():
+    idx = WEB / "index.html"
+    if not idx.exists():
+        return JSONResponse({"message": "web/index.html 未找到"}, status_code=404)
+    return FileResponse(str(idx))

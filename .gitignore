@@ -1,0 +1,43 @@
+# ---- 密钥与本地环境 ----
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# ---- Python ----
+__pycache__/
+*.py[cod]
+*.pyo
+*.pyd
+.venv/
+venv/
+env/
+ENV/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+build/
+dist/
+*.egg-info/
+
+# ---- Node / 编辑器 / 系统 ----
+node_modules/
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+*.log
+
+# ---- 本地生成 / 过程文件 ----
+_tmp/
+_read/
+exports/
+recordings/
+acl-repair/
+
+# ---- 课程原始资料（仅本地保留，不进入公开仓库）----
+/3_课程设计任务书_修订版.doc
+/自主无人系统综合实训报告模板_学生版.doc
