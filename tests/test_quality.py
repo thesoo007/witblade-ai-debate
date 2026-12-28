@@ -18,6 +18,10 @@ def test_quality_prompt_contains_checks_and_turn():
         "stage": "debate",
         "claim": "甜豆腐脑更好",
         "argument": "因为它保留了豆香。",
+        "evidence": "甜豆腐脑保留了豆香，咸口会盖住豆香。",
+        "warrant": "如果豆香是豆腐脑的主要价值，甜口就更值得选。",
+        "impact": "选甜能更好地保留食材本味。",
+        "attack_type": "weaken_evidence",
         "rebuttal_to": "c1",
         "one_liner": "甜才是原味",
     }
@@ -31,6 +35,8 @@ def test_quality_prompt_contains_checks_and_turn():
     assert "irrelevant_rebuttal" in system
     assert "甜豆腐脑更好" in user
     assert "苏格拉底" in user
+    assert "甜豆腐脑保留了豆香" in user
+    assert "weaken_evidence" in user
 
 
 def test_quality_check_mock(monkeypatch):

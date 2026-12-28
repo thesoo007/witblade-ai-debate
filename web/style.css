@@ -998,6 +998,71 @@ body {
   display: none;
 }
 
+.bubble .arg-structure {
+  margin-top: 10px;
+  padding: 8px 10px;
+  background: #fbf6ff;
+  border: 2px dashed #c9b8f5;
+  border-radius: 10px;
+  font-size: 12px;
+  color: var(--ink);
+}
+
+.bubble .arg-structure summary {
+  cursor: pointer;
+  font-weight: 800;
+  color: var(--ink-soft);
+  list-style: none;
+}
+
+.bubble .arg-structure summary::-webkit-details-marker {
+  display: none;
+}
+
+.bubble .arg-structure summary::before {
+  content: '▸';
+  display: inline-block;
+  margin-right: 4px;
+  transition: transform 0.15s ease;
+}
+
+.bubble .arg-structure[open] summary::before {
+  transform: rotate(90deg);
+}
+
+.arg-grid {
+  margin: 8px 0 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.arg-row {
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr);
+  gap: 8px;
+  align-items: start;
+}
+
+.arg-row dt {
+  font-size: 11px;
+  font-weight: 900;
+  color: #fff;
+  background: var(--purple);
+  border: 2px solid var(--ink);
+  border-radius: 6px;
+  text-align: center;
+  padding: 2px 0;
+}
+
+.arg-row dd {
+  margin: 0;
+  font-weight: 600;
+  line-height: 1.65;
+  color: var(--ink);
+  word-break: break-word;
+}
+
 .bubble.heckle {
   --speaker-color: var(--yellow);
 }
@@ -1115,6 +1180,95 @@ body {
   line-height: 1.6;
 }
 
+.verdict-subhead {
+  font-size: 14px;
+  font-weight: 900;
+  color: var(--ink);
+  margin: 2px 0 8px;
+}
+
+.clash-rulings {
+  margin-bottom: 12px;
+}
+
+.clash-ruling {
+  margin-bottom: 7px;
+  padding: 8px 10px;
+  border: 2px solid var(--ink);
+  border-radius: 12px;
+  background: #fff8e8;
+  box-shadow: 2px 2px 0 var(--ink);
+}
+
+.clash-ruling.pro {
+  background: #eef7ff;
+}
+
+.clash-ruling.con {
+  background: #fff0ed;
+}
+
+.clash-ruling.draw {
+  background: #f4f0ff;
+}
+
+.clash-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.clash-question {
+  flex: 1;
+  min-width: 160px;
+  font-size: 13px;
+  font-weight: 900;
+  line-height: 1.5;
+}
+
+.clash-id {
+  font-size: 10px;
+  font-weight: 800;
+  color: var(--muted);
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 1px 6px;
+}
+
+.clash-badge {
+  font-size: 10px;
+  font-weight: 900;
+  border: 2px solid var(--ink);
+  border-radius: 999px;
+  padding: 2px 7px;
+  white-space: nowrap;
+}
+
+.clash-badge.pro {
+  background: #dff4ff;
+  color: #1a5fd6;
+}
+
+.clash-badge.con {
+  background: #ffe1dc;
+  color: #c03224;
+}
+
+.clash-badge.draw {
+  background: #e7dcff;
+  color: #5b3ac9;
+}
+
+.clash-reason {
+  margin-top: 5px;
+  font-size: 12px;
+  line-height: 1.65;
+  font-weight: 600;
+  color: var(--ink-soft);
+}
+
 .score-table {
   width: 100%;
   border-collapse: collapse;
@@ -1144,6 +1298,58 @@ body {
 .score-table .total {
   font-weight: 900;
   color: var(--red-deep);
+}
+
+.score-reasons {
+  margin: -2px 0 12px;
+}
+
+.score-reason {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px 8px;
+  align-items: flex-start;
+  margin-bottom: 6px;
+  padding: 7px 9px;
+  border: 2px solid var(--line);
+  border-left: 5px solid var(--blue);
+  border-radius: 10px;
+  background: #f8fbff;
+  font-size: 12px;
+  line-height: 1.65;
+}
+
+.score-reason-name {
+  font-weight: 900;
+  white-space: nowrap;
+}
+
+.score-reason-text {
+  flex: 1 1 220px;
+  min-width: 0;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.score-reason-refs {
+  flex: 0 0 100%;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--muted);
+}
+
+.claim-ref {
+  display: inline-block;
+  padding: 1px 5px;
+  border: 1px solid #b7c8ea;
+  border-radius: 6px;
+  background: #eaf2ff;
+  color: #285198;
+  font-weight: 800;
 }
 
 .golden {

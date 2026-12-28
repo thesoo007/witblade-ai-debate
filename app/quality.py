@@ -17,7 +17,7 @@ _SYSTEM = """你是辩论质检员，只判断、不重写。检查一段辩手�
 
 1. off_topic：跑题，没有围绕当前辩题；
 2. out_of_character：明显不符合该辩手的人设、身份或说话方式；
-3. repetition：整段主要论点与之前某轮高度重合、且没有带来新论据或新角度。同一立场的正常重申、补充论据、换一个新例子不算；
+3. repetition：整段主要论点、论据或推理与之前某轮高度重合、且没有带来新论据或新角度。同一立场的正常重申、补充论据、换一个新例子不算；
 4. irrelevant_rebuttal：rebuttal_to 指向的论点与当前反驳内容不相关（如果是立论/结辩、没有 rebuttal_to，忽略此项）。
 
 要求：
@@ -41,6 +41,10 @@ def build_quality_messages(
         "stance": turn.get("stance", persona.get("side", "")),
         "stage": turn.get("stage", ""),
         "claim": turn.get("claim", ""),
+        "evidence": turn.get("evidence", ""),
+        "warrant": turn.get("warrant", ""),
+        "impact": turn.get("impact", ""),
+        "attack_type": turn.get("attack_type"),
         "argument": turn.get("argument", ""),
         "rebuttal_to": turn.get("rebuttal_to"),
         "one_liner": turn.get("one_liner", ""),

@@ -10,6 +10,18 @@
     closing: '结辩陈词',
     verdict: '主持人点评',
   };
+  const ATTACK_CN = {
+    challenge_premise: '质疑前提',
+    weaken_evidence: '削弱论据',
+    flawed_reasoning: '指出推理漏洞',
+    concede_rebut: '让步反驳',
+    counter_impact: '反打影响',
+  };
+  const WINNER_CN = {
+    pro: '正方占优',
+    con: '反方占优',
+    draw: '势均力敌',
+  };
 
   const state = {
     topics: [],
@@ -854,6 +866,24 @@
     renderGraph();
   }
 
+  function argumentStructureHtml(t) {
+    const items = [
+      ['evidence', '论据', t.evidence],
+      ['warrant', '推理', t.warrant],
+      ['impact', '影响', t.impact],
+    ].filter(([, , text]) => String(text || '').trim());
+    if (!items.length) return '';
+    return `<details class="arg-structure">
+      <summary>🔍 论证拆解</summary>
+      <dl class="arg-grid">
+        ${items.map(([, label, text]) => `<div class="arg-row">
+          <dt>${label}</dt>
+          <dd>${esc(text)}</dd>
+        </div>`).join('')}
+      </dl>
+    </details>`;
+  }
+
   function addBubble({ name, side, color, stage, persona }) {
     const feed = $('feed');
     const p = persona || {};
@@ -871,6 +901,7 @@
         </div>
         <div class="claim"></div>
         <div class="arg"></div>
+        <div class="arg-structure-slot"></div>
         <div class="one-liner"></div>
         <div class="meta-line"></div>
       </div>
@@ -881,6 +912,7 @@
       el,
       claimEl: el.querySelector('.claim'),
       argEl: el.querySelector('.arg'),
+      structEl: el.querySelector('.arg-structure-slot'),
       oneEl: el.querySelector('.one-liner'),
       metaEl: el.querySelector('.meta-line'),
     };
@@ -949,6 +981,25 @@
         <td>${s.presence ?? 0}</td>
         <td class="total">${s.total ?? 0}</td>
       </tr>`).join('');
+    const rulingsHtml = (v.clash_rulings || []).map((r) => {
+      const ws = ['pro', 'con', 'draw'].includes(r.winner_side) ? r.winner_side : 'draw';
+      return `<div class="clash-ruling ${ws}">
+        <div class="clash-head">
+          <span class="clash-question">${esc(r.question || '焦点交锋')}</span>
+          <span class="clash-id">${esc(r.attack_id || '')}</span>
+          <span class="clash-badge ${ws}">${esc(WINNER_CN[ws])}</span>
+        </div>
+        <div class="clash-reason">${esc(r.reason || '')}</div>
+      </div>`;
+    }).join('');
+    const reasonsHtml = (v.scores || []).filter((s) => s.reason).map((s) => {
+      const refs = (s.claim_refs || []).filter(Boolean);
+      return `<div class="score-reason">
+        <span class="score-reason-name">${esc(names[s.debater_id] || s.debater_id)}</span>
+        <span class="score-reason-text">${esc(s.reason)}</span>
+        ${refs.length ? `<span class="score-reason-refs">依据${refs.map((r) => `<span class="claim-ref">${esc(r)}</span>`).join('')}</span>` : ''}
+      </div>`;
+    }).join('');
     const el = document.createElement('div');
     el.className = 'verdict-card';
     el.innerHTML = `
@@ -964,12 +1015,14 @@
         <span class="verdict-best">${best ? avatarSvg(best.avatar, 34) : ''} 最佳辩手：${esc(names[v.best_debater] || v.best_debater || '—')}</span>
       </div>
       <div class="verdict-audience">📊 观众投票：😤 支持正方 ${state.votes.pro ?? 0} · 🤬 支持反方 ${state.votes.con ?? 0} · 😂 笑死 ${state.votes.laugh ?? 0}</div>
+      ${rulingsHtml ? `<div class="clash-rulings"><div class="verdict-subhead">⚖️ 焦点裁决</div>${rulingsHtml}</div>` : ''}
       <table class="score-table">
         <thead>
           <tr><th>辩手</th><th>逻辑40</th><th>口才30</th><th>幽默20</th><th>控场10</th><th>总分</th></tr>
         </thead>
         <tbody>${rows}</tbody>
       </table>
+      ${reasonsHtml ? `<div class="score-reasons"><div class="verdict-subhead">📝 评分依据</div>${reasonsHtml}</div>` : ''}
       <div class="golden">${(v.golden_lines || []).map((g) => `<span class="golden-line">✨ ${esc(g)}</span>`).join('')}</div>
       ${v.verdict ? `<div class="verdict-text">🎤 ${esc(v.verdict)}</div>` : ''}
       ${v.summary ? `<div class="verdict-summary">${esc(v.summary)}</div>` : ''}
@@ -988,7 +1041,7 @@
       e.classList.remove('active');
       e.setAttribute('opacity', '0.7');
     });
-    if (tip) tip.textContent = '把鼠标移到节点/箭头上可以查看论点与金句。';
+    if (tip) tip.textContent = '把鼠标移到节点/箭头上可以查看论点、论据与攻击类型。';
   }
 
   function focusNode(claimId, byId) {
@@ -1007,8 +1060,10 @@
     });
     const stage = STAGE_CN[t.stage] || t.stage || '';
     const one = t.one_liner ? `｜金句：${t.one_liner}` : '';
+    const type = t.attack_type ? `｜攻击：${ATTACK_CN[t.attack_type] || t.attack_type}` : '';
+    const evidence = t.evidence ? `｜论据：${truncateText(t.evidence, 42)}` : '';
     if (tip) {
-      tip.textContent = `[${stage}] ${t.speaker_name}（${SIDE_CN[t.side] || t.side}）｜论点：${t.claim}${one}`;
+      tip.textContent = `[${stage}] ${t.speaker_name}（${SIDE_CN[t.side] || t.side}）｜论点：${t.claim}${type}${evidence}${one}`;
     }
   }
 
@@ -1044,7 +1099,7 @@
       svg.style.width = '';
       svg.style.maxWidth = '';
       svg.style.height = '';
-      if (tip) tip.textContent = '展开后，把鼠标移到节点上可以查看论点与金句。';
+      if (tip) tip.textContent = '展开后，把鼠标移到节点上可以查看论点、论据与攻击类型。';
       return;
     }
 
@@ -1144,7 +1199,7 @@
       });
     });
     svg.onmouseleave = resetGraphHighlight;
-    if (tip) tip.textContent = '把鼠标移到节点/箭头上可以查看论点与金句。';
+    if (tip) tip.textContent = '把鼠标移到节点/箭头上可以查看论点、论据与攻击类型。';
   }
 
   // ---------------- SSE 事件处理 ----------------
@@ -1188,6 +1243,7 @@
         if (state.currentBubble) {
           state.currentBubble.argEl.textContent = '';
           state.currentBubble.claimEl.textContent = '';
+          state.currentBubble.structEl.innerHTML = '';
           state.currentBubble.oneEl.textContent = '';
           state.currentBubble.metaEl.textContent = '质量检测触发，重新生成中…';
         }
@@ -1200,8 +1256,12 @@
           b.el.classList.remove('streaming');
           b.claimEl.textContent = t.claim || '';
           b.argEl.textContent = t.argument || '';
+          b.structEl.innerHTML = argumentStructureHtml(t);
           b.oneEl.textContent = t.one_liner ? `“${t.one_liner}”` : '';
           const parts = [];
+          if (t.attack_type) {
+            parts.push(`攻击：${ATTACK_CN[t.attack_type] || t.attack_type}`);
+          }
           if (t.rebuttal_to) parts.push(`回应 ${t.rebuttal_to}`);
           parts.push(`置信度 ${Math.round((t.confidence ?? 0) * 100)}%`);
           b.metaEl.textContent = parts.join(' · ');

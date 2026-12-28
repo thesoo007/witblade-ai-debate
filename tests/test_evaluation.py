@@ -7,6 +7,7 @@ from app.evaluation import (
     aggregate_metrics,
     compare_summaries,
     compute_session_metrics,
+    render_markdown_report,
 )
 from app.orchestrator import DebateSession
 
@@ -51,6 +52,15 @@ def test_metrics_from_mock_session(tmp_path, monkeypatch):
     assert m["score"]["avg_total"] > 0
     assert m["semantic"]["checks"] == 0
     assert "answerable_attacks" in m["attack_coverage"]
+    assert m["argument_structure"]["completeness"] == 1.0
+    assert m["argument_structure"]["attack_type_label_rate"] == 1.0
+    assert sum(m["argument_structure"]["attack_type_counts"].values()) == 3
+    assert m["reasoning"]["score_reason_rate"] == 1.0
+    assert m["reasoning"]["clash_rulings"] >= 1
+    assert (
+        m["reasoning"]["valid_clash_rulings"]
+        == m["reasoning"]["clash_rulings"]
+    )
     # persist=False：不写入历史库
     assert storage.load_session("eval_test") is None
 
@@ -100,6 +110,16 @@ def test_aggregate_and_compare():
         "rebuttal_valid_rate": 1.0,
         "debate_rebuttal_rate": 1.0,
         "attack_coverage": {"claim_attack_coverage": 0.5, "attack_answered_rate": 0.4},
+        "argument_structure": {
+            "completeness": 1.0,
+            "attack_type_label_rate": 1.0,
+            "attack_type_counts": {"weaken_evidence": 2},
+        },
+        "reasoning": {
+            "score_reason_rate": 1.0,
+            "clash_rulings": 2,
+            "clash_ruling_valid_rate": 1.0,
+        },
         "repetition": {"max_similarity": 0.6, "near_duplicate_rate": 0.1},
         "latency": {"avg_turn_seconds": 2.0, "avg_first_token_seconds": 0.5, "total_seconds": 20.0},
         "score": {"avg_total": 80.0, "spread": 15.0},
@@ -112,6 +132,11 @@ def test_aggregate_and_compare():
     assert agg["total_turns"] == 18
     assert agg["total_retries"] == 2
     assert agg["avg_claim_attack_coverage"] == 0.5
+    assert agg["avg_argument_completeness"] == 1.0
+    assert agg["attack_type_counts"] == {"weaken_evidence": 4}
+    assert agg["avg_score_reason_rate"] == 1.0
+    assert agg["avg_clash_rulings"] == 2.0
+    assert agg["avg_clash_ruling_valid_rate"] == 1.0
 
     baseline = dict(agg)
     current = dict(agg)
@@ -121,3 +146,39 @@ def test_aggregate_and_compare():
     by_key = {r["key"]: r for r in rows}
     assert by_key["avg_turn_seconds"]["delta"] == -0.5
     assert by_key["avg_score_total"]["delta"] == 5.0
+    assert by_key["avg_argument_completeness"]["delta"] == 0.0
+    assert by_key["avg_score_reason_rate"]["delta"] == 0.0
+
+
+def test_report_contains_depth_metrics(tmp_path, monkeypatch):
+    monkeypatch.setattr(storage, "DATA_DIR", tmp_path)
+    monkeypatch.setattr(storage, "DB_PATH", tmp_path / "test.db")
+    monkeypatch.setattr(storage, "_initialized", set())
+    storage.init_db()
+    session = _mock_session(monkeypatch)
+    asyncio.run(session.run())
+    m = compute_session_metrics(session)
+    summary = aggregate_metrics([m])
+    meta = {
+        "generated_at": "2026-12-28 23:30:00",
+        "model": "mock",
+        "mock": True,
+        "runs": 1,
+        "rounds": 1,
+        "cast": "2v1",
+        "host": "jiangwen",
+        "quality_checks": True,
+        "semantic_check": False,
+    }
+    md = render_markdown_report([m], summary, meta)
+    for text in (
+        "深度论证指标",
+        "论证要素完整率",
+        "攻击类型标注率",
+        "评分依据覆盖率",
+        "焦点裁决有效率",
+        "攻击类型分布",
+        "evidence / warrant / impact",
+    ):
+        assert text in md
+    assert "--runs 1 --rounds 1 --cast 2v1" in md

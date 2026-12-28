@@ -78,6 +78,8 @@ async def run_eval(args) -> int:
             f"attack_cov={m['attack_coverage']['claim_attack_coverage']} "
             f"avg_turn={m['latency']['avg_turn_seconds']}s "
             f"score_avg={m['score']['avg_total']} best={m['score']['best_name']} "
+            f"struct={(m.get('argument_structure') or {}).get('completeness')} "
+            f"rulings={(m.get('reasoning') or {}).get('clash_rulings')} "
             f"semantic={m['semantic']['checks']}/{m['semantic']['rejections']}",
             flush=True,
         )

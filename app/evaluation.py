@@ -4,6 +4,7 @@ from __future__ import annotations
 from statistics import mean
 from typing import Any
 
+from .models import ATTACK_TYPE_CN
 from .utils import char_bigrams, jaccard
 
 REPETITION_THRESHOLD = 0.72
@@ -157,6 +158,36 @@ def compute_session_metrics(session: Any) -> dict:
     arg_lens = [len(t.get("argument") or "") for t in transcript]
     claim_lens = [len(t.get("claim") or "") for t in transcript]
 
+    # 论证结构：evidence / warrant / impact 是否齐全；自由辩论是否标注了合法攻击类型
+    complete_turns = sum(
+        1
+        for t in transcript
+        if all(
+            str(t.get(field) or "").strip()
+            for field in ("evidence", "warrant", "impact")
+        )
+    )
+    debate_only_turns = [t for t in transcript if t.get("stage") == "debate"]
+    attack_type_counts: dict[str, int] = {}
+    typed_turns = 0
+    for t in debate_only_turns:
+        attack_type = t.get("attack_type")
+        if attack_type in ATTACK_TYPE_CN:
+            typed_turns += 1
+            attack_type_counts[attack_type] = (
+                attack_type_counts.get(attack_type, 0) + 1
+            )
+    argument_structure = {
+        "complete_turns": complete_turns,
+        "completeness": _round(complete_turns / turns if turns else 0.0),
+        "debate_turns": len(debate_only_turns),
+        "typed_turns": typed_turns,
+        "attack_type_label_rate": _round(
+            typed_turns / len(debate_only_turns) if debate_only_turns else 0.0
+        ),
+        "attack_type_counts": attack_type_counts,
+    }
+
     # 裁判分数
     scores = verdict.get("scores") if isinstance(verdict, dict) else None
     totals = []
@@ -176,6 +207,32 @@ def compute_session_metrics(session: Any) -> dict:
         "best_name": best_name,
         "golden_lines": len(verdict.get("golden_lines", [])) if isinstance(verdict, dict) else 0,
     }
+    score_rows = [
+        row for row in (scores or []) if isinstance(row, dict)
+    ] if isinstance(scores, list) else []
+    score_reason_rows = sum(
+        1 for row in score_rows if str(row.get("reason") or "").strip()
+    )
+    raw_rulings = verdict.get("clash_rulings") if isinstance(verdict, dict) else None
+    rulings = raw_rulings if isinstance(raw_rulings, list) else []
+    attack_ids = {a.get("id") for a in attacks}
+    valid_rulings = [
+        r
+        for r in rulings
+        if isinstance(r, dict) and r.get("attack_id") in attack_ids
+    ]
+    reasoning = {
+        "score_rows": len(score_rows),
+        "score_reason_rows": score_reason_rows,
+        "score_reason_rate": _round(
+            score_reason_rows / len(score_rows) if score_rows else 0.0
+        ),
+        "clash_rulings": len(rulings),
+        "valid_clash_rulings": len(valid_rulings),
+        "clash_ruling_valid_rate": _round(
+            len(valid_rulings) / len(rulings) if rulings else 0.0
+        ),
+    }
 
     return {
         "session_id": getattr(session, "session_id", ""),
@@ -192,6 +249,8 @@ def compute_session_metrics(session: Any) -> dict:
         "rebuttal_valid_rate": _round(rebuttal_valid_rate),
         "debate_rebuttal_rate": _round(debate_rebuttal_rate),
         "attack_coverage": attack_coverage,
+        "argument_structure": argument_structure,
+        "reasoning": reasoning,
         "repetition": {
             "max_similarity": _round(max(max_sims)) if max_sims else 0.0,
             "avg_max_similarity": _round(mean(max_sims)) if max_sims else 0.0,
@@ -224,6 +283,19 @@ def _merge_issue_counts(rows: list[dict]) -> dict[str, int]:
     merged: dict[str, int] = {}
     for r in rows:
         counts = (r.get("semantic") or {}).get("issue_counts") or {}
+        if isinstance(counts, dict):
+            for key, value in counts.items():
+                try:
+                    merged[str(key)] = merged.get(str(key), 0) + int(value)
+                except (TypeError, ValueError):
+                    continue
+    return merged
+
+
+def _merge_attack_type_counts(rows: list[dict]) -> dict[str, int]:
+    merged: dict[str, int] = {}
+    for r in rows:
+        counts = (r.get("argument_structure") or {}).get("attack_type_counts") or {}
         if isinstance(counts, dict):
             for key, value in counts.items():
                 try:
@@ -279,6 +351,15 @@ def aggregate_metrics(rows: list[dict]) -> dict:
                 "attack_answered_rate_answerable", 0
             )
         ),
+        "avg_argument_completeness": avg(
+            lambda r: (r.get("argument_structure") or {}).get("completeness", 0)
+        ),
+        "avg_attack_type_label_rate": avg(
+            lambda r: (r.get("argument_structure") or {}).get(
+                "attack_type_label_rate", 0
+            )
+        ),
+        "attack_type_counts": _merge_attack_type_counts(rows),
         "total_semantic_checks": sum(
             int((r.get("semantic") or {}).get("checks", 0)) for r in rows
         ),
@@ -302,6 +383,15 @@ def aggregate_metrics(rows: list[dict]) -> dict:
         "avg_total_seconds": avg(lambda r: (r.get("latency") or {}).get("total_seconds", 0)),
         "avg_score_total": avg_completed(lambda r: (r.get("score") or {}).get("avg_total", 0)),
         "avg_score_spread": avg_completed(lambda r: (r.get("score") or {}).get("spread", 0)),
+        "avg_score_reason_rate": avg(
+            lambda r: (r.get("reasoning") or {}).get("score_reason_rate", 0)
+        ),
+        "avg_clash_rulings": avg(
+            lambda r: (r.get("reasoning") or {}).get("clash_rulings", 0)
+        ),
+        "avg_clash_ruling_valid_rate": avg(
+            lambda r: (r.get("reasoning") or {}).get("clash_ruling_valid_rate", 0)
+        ),
         "avg_argument_chars": avg(lambda r: (r.get("content") or {}).get("avg_argument_chars", 0)),
         "avg_claim_chars": avg(lambda r: (r.get("content") or {}).get("avg_claim_chars", 0)),
     }
@@ -315,11 +405,15 @@ COMPARE_KEYS = [
     ("avg_claim_attack_coverage", "可攻击论点覆盖率"),
     ("avg_attack_answered_rate", "攻击被回应率"),
     ("avg_answerable_attack_answered_rate", "可回应攻击被回应率"),
+    ("avg_argument_completeness", "论证要素完整率"),
+    ("avg_attack_type_label_rate", "攻击类型标注率"),
     ("avg_repetition_max", "复读最大相似度"),
     ("avg_near_duplicate_rate", "近似复读轮次率"),
     ("avg_turn_seconds", "平均每轮耗时(s)"),
     ("avg_score_total", "裁判平均总分"),
     ("avg_score_spread", "裁判分差"),
+    ("avg_score_reason_rate", "评分依据覆盖率"),
+    ("avg_clash_ruling_valid_rate", "焦点裁决有效率"),
     ("avg_semantic_rejection_rate", "语义质检拒绝率"),
 ]
 
@@ -370,6 +464,8 @@ def render_markdown_report(
         f"| 可攻击论点覆盖率 | {summary.get('avg_claim_attack_coverage')} | 至少被反驳过一次的可攻击论点占比（不含收尾陈词） |",
         f"| 攻击被回应率 | {summary.get('avg_attack_answered_rate')} | 被反驳后得到回应的攻击占比 |",
         f"| 可回应攻击被回应率 | {summary.get('avg_answerable_attack_answered_rate')} | 只统计轮次内还有机会回应的攻击 |",
+        f"| 论证要素完整率 | {summary.get('avg_argument_completeness')} | evidence / warrant / impact 均非空的发言占比 |",
+        f"| 攻击类型标注率 | {summary.get('avg_attack_type_label_rate')} | 自由辩论中填写合法 attack_type 的占比 |",
         f"| 语义质检次数 | {summary.get('total_semantic_checks')} | LLM 语义质检调用次数 |",
         f"| 语义质检拒绝次数 | {summary.get('total_semantic_rejections')} | 语义质检未通过、触发重生成的次数 |",
         f"| 语义质检拒绝率 | {summary.get('avg_semantic_rejection_rate')} | 语义质检拒绝次数 / 质检次数 |",
@@ -379,6 +475,9 @@ def render_markdown_report(
         f"| 平均首 token 延迟 | {summary.get('avg_first_token_seconds')} s | 从 turn_start 到首个 turn_token |",
         f"| 裁判平均总分 | {summary.get('avg_score_total')} | 每场平均总分 |",
         f"| 裁判分差 | {summary.get('avg_score_spread')} | 每场最高分与最低分之差 |",
+        f"| 评分依据覆盖率 | {summary.get('avg_score_reason_rate')} | 裁判评分行中 reason 非空的占比 |",
+        f"| 场均焦点裁决数 | {summary.get('avg_clash_rulings')} | 每场 clash_rulings 的数量 |",
+        f"| 焦点裁决有效率 | {summary.get('avg_clash_ruling_valid_rate')} | attack_id 指向真实交锋的裁决占比 |",
         "",
         "## 分场结果",
         "",
@@ -396,6 +495,29 @@ def render_markdown_report(
             f"{(r.get('latency') or {}).get('avg_turn_seconds')}s | "
             f"{(r.get('score') or {}).get('avg_total')} | {best} |"
         )
+    lines += [
+        "",
+        "## 深度论证指标",
+        "",
+        "| 场次 | 话题 | 论证要素完整率 | 攻击类型标注率 | 评分依据覆盖率 | 焦点裁决数 |",
+        "|---|---|---|---|---|---|",
+    ]
+    for i, r in enumerate(rows, 1):
+        structure = r.get("argument_structure") or {}
+        reasoning = r.get("reasoning") or {}
+        lines.append(
+            f"| {i} | {r.get('topic', '')} | {structure.get('completeness', 0)} | "
+            f"{structure.get('attack_type_label_rate', 0)} | "
+            f"{reasoning.get('score_reason_rate', 0)} | "
+            f"{reasoning.get('clash_rulings', 0)} |"
+        )
+    attack_counts = summary.get("attack_type_counts") or {}
+    if attack_counts:
+        dist = "；".join(
+            f"{ATTACK_TYPE_CN.get(k, k)}（{k}）: {v}"
+            for k, v in sorted(attack_counts.items())
+        )
+        lines += ["", f"**攻击类型分布**：{dist}"]
     issue_counts = summary.get("semantic_issue_counts") or {}
     if issue_counts:
         dist = "；".join(f"{k}: {v}" for k, v in sorted(issue_counts.items()))
@@ -420,12 +542,21 @@ def render_markdown_report(
         "",
         "- 复读相似度使用字符 2-gram Jaccard（与运行时质量检测一致），阈值 0.72；",
         "- 结构有效率统计每轮发言的 rebuttal_to 是否指向已存在的论点（自由辩论还要求指向对方论点）；",
+        "- 论证要素完整率 = evidence / warrant / impact 均非空的发言 / 全部发言；攻击类型标注率只统计自由辩论；",
+        "- 评分依据覆盖率 = 带 reason 的评分行 / 全部评分行；焦点裁决有效率 = attack_id 指向真实交锋的裁决 / 全部裁决；",
         "- 可攻击论点覆盖率 = 至少被反驳过一次的可攻击论点 / 可攻击论点（收尾陈词无法被反驳，不计入）；",
         "- 攻击被回应率 = 已被回应的攻击 / 全部攻击；可回应攻击被回应率只统计目标辩手之后还有发言机会的攻击；",
         "- 语义质检为可选开关，使用 LLM 检查跑题 / 出戏 / 语义复读 / 反驳不相关，失败时按通过处理；",
         "- 耗时来自事件流时间戳，真实 API 模式下包含模型与网络延迟；",
         "- 本评测仅用于观察系统质量，不评价观点对错；角色内容均为 AI 演绎。",
-        "",
-        "> 运行命令：`python scripts/evaluate.py --runs 3 --rounds 1 --cast 2v1`",
     ]
+    command = (
+        f"python scripts/evaluate.py --runs {meta.get('runs', 3)} "
+        f"--rounds {meta.get('rounds', 1)} --cast {meta.get('cast', '2v1')}"
+    )
+    if meta.get("semantic_check"):
+        command += " --semantic"
+    if not meta.get("quality_checks", True):
+        command += " --no-quality"
+    lines += ["", f"> 运行命令：`{command}`"]
     return "\n".join(lines)

@@ -9,7 +9,7 @@ from typing import Optional
 
 from . import config, llm, mock, storage
 from .characters import build_cast
-from .models import TurnOut, VerdictOut
+from .models import ATTACK_TYPE_CN, WINNER_CN, TurnOut, VerdictOut
 from .prompts import (
     SIDE_CN,
     STAGE_CN,
@@ -212,9 +212,42 @@ class DebateSession:
                 status = "已被回应"
             else:
                 status = "未被攻击"
-            lines.append(
+            line = (
                 f"{claim['id']} | {claim['speaker_name']} | "
                 f"{SIDE_CN[claim['side']]} | {claim['text']} | {status}"
+            )
+            details = []
+            for field, label in (
+                ("evidence", "论据"),
+                ("warrant", "推理"),
+                ("impact", "影响"),
+            ):
+                value = str(claim.get(field) or "").strip()
+                if value:
+                    details.append(f"{label}：{value}")
+            if details:
+                line += " | " + "；".join(details)
+            lines.append(line)
+        return "\n".join(lines)
+
+    def _clash_text(self) -> str:
+        """交锋列表：给裁判的焦点裁决提供稳定 id 与双方论点信息。"""
+        if not self.attacks:
+            return ""
+        claim_by_id = {c["id"]: c for c in self.claims}
+        lines = []
+        for attack in self.attacks:
+            target = claim_by_id.get(attack.get("target_claim")) or {}
+            source = claim_by_id.get(attack.get("source_claim")) or {}
+            type_cn = ATTACK_TYPE_CN.get(attack.get("attack_type") or "", "未标注")
+            state = "已回应" if attack.get("answered") else "未回应"
+            lines.append(
+                f"{attack.get('id', '?')} | {attack.get('from_name', '?')} → "
+                f"{target.get('speaker_name', '?')} | "
+                f"攻击方论点 {attack.get('source_claim', '?')}"
+                f"「{source.get('text', '')}」 | "
+                f"目标论点 {attack.get('target_claim', '?')}"
+                f"「{target.get('text', '')}」 | {type_cn} | {state}"
             )
         return "\n".join(lines)
 
@@ -250,11 +283,33 @@ class DebateSession:
         return "\n".join(lines)
 
     def _transcript_text(self) -> str:
-        return "\n".join(
-            f"[{STAGE_CN.get(t['stage'], t['stage'])}] {t['speaker_name']}"
-            f"（{SIDE_CN[t['side']]}）：{t['argument']}　金句：{t.get('one_liner', '')}"
-            for t in self.transcript
-        )
+        lines = []
+        for t in self.transcript:
+            line = (
+                f"[{STAGE_CN.get(t['stage'], t['stage'])}] {t['speaker_name']}"
+                f"（{SIDE_CN[t['side']]}）｜论点 {t.get('claim_id', '?')}："
+                f"{t.get('claim', '')}｜发言：{t.get('argument', '')}"
+            )
+            details = []
+            if t.get("attack_type"):
+                type_cn = ATTACK_TYPE_CN.get(t["attack_type"], t["attack_type"])
+                details.append(f"攻击类型：{type_cn}")
+            for field, label in (
+                ("evidence", "论据"),
+                ("warrant", "推理"),
+                ("impact", "影响"),
+            ):
+                value = str(t.get(field) or "").strip()
+                if value:
+                    details.append(f"{label}：{value}")
+            if t.get("rebuttal_to"):
+                details.append(f"rebuttal_to：{t['rebuttal_to']}")
+            if t.get("one_liner"):
+                details.append(f"金句：{t['one_liner']}")
+            if details:
+                line += "｜" + "；".join(details)
+            lines.append(line)
+        return "\n".join(lines)
 
     # ------------------------------------------------------------------ 调度
     def _pending_by_debater(self) -> dict[str, list[str]]:
@@ -289,6 +344,28 @@ class DebateSession:
             return f"立场错误：你必须站在{SIDE_CN[persona['side']]}立场"
         if turn.stage != stage:
             return f"stage 应为 {stage}"
+        missing_parts = [
+            label
+            for field, label in (
+                ("evidence", "evidence（论据）"),
+                ("warrant", "warrant（推理）"),
+                ("impact", "impact（影响）"),
+            )
+            if not str(getattr(turn, field) or "").strip()
+        ]
+        if missing_parts:
+            return (
+                "论证结构不完整："
+                + "、".join(missing_parts)
+                + " 不能为空；请分别写清具体依据、推理过程和这个论点为什么重要"
+            )
+        if stage == "debate" and not turn.attack_type:
+            return (
+                "自由辩论阶段必须在 attack_type 里选一种攻击类型："
+                + " / ".join(ATTACK_TYPE_CN)
+            )
+        if stage != "debate" and turn.attack_type:
+            return "attack_type 只在自由辩论阶段使用，开篇立论和结辩请填 null"
         claim_ids = {c["id"] for c in self.claims}
         if turn.rebuttal_to and turn.rebuttal_to not in claim_ids:
             return f"rebuttal_to={turn.rebuttal_to} 不在论点账本里，请从账本中选真实存在的 id"
@@ -328,7 +405,7 @@ class DebateSession:
                 await asyncio.sleep(0.005)
                 yield text[i : i + 8]
             return
-        async for chunk in llm.stream_json(messages):
+        async for chunk in llm.stream_json(messages, max_tokens=1200):
             yield chunk
 
     async def _generate_turn(self, persona: dict, stage: str) -> TurnOut:
@@ -410,6 +487,10 @@ class DebateSession:
             "side": persona["side"],
             "text": turn.claim,
             "argument": turn.argument,
+            "evidence": turn.evidence,
+            "warrant": turn.warrant,
+            "impact": turn.impact,
+            "attack_type": turn.attack_type,
         }
         self.claims.append(claim)
 
@@ -436,6 +517,7 @@ class DebateSession:
                             "target_speaker": target["speaker"],
                             "source_claim": claim_id,
                             "answered": False,
+                            "attack_type": turn.attack_type or "",
                         }
                     )
         return claim
@@ -466,6 +548,10 @@ class DebateSession:
             "color": persona.get("color", "#ffffff"),
             "stage": stage,
             "claim": turn.claim,
+            "evidence": turn.evidence,
+            "warrant": turn.warrant,
+            "impact": turn.impact,
+            "attack_type": turn.attack_type,
             "argument": turn.argument,
             "rebuttal_to": turn.rebuttal_to,
             "one_liner": turn.one_liner,
@@ -517,6 +603,7 @@ class DebateSession:
                     transcript_text=self._transcript_text(),
                     ledger_text=self._ledger_text(),
                     votes=dict(self.votes),
+                    clashes_text=self._clash_text(),
                 )
                 raw = await llm.chat_json(messages, temperature=0.8, max_tokens=220)
             data = extract_json_object(raw)
@@ -543,31 +630,130 @@ class DebateSession:
             await self._run_turn(persona, "closing")
             self.last_speaker = persona["id"]
 
+    def _validate_verdict(self, verdict: VerdictOut) -> list[str]:
+        """检查裁判是否给出可追溯的评分依据与焦点裁决。"""
+        problems: list[str] = []
+        persona_ids = {p["id"] for p in self.personas}
+        own_claims: dict[str, set[str]] = {}
+        for claim in self.claims:
+            own_claims.setdefault(claim.get("speaker", ""), set()).add(
+                claim.get("id", "")
+            )
+        for row in verdict.scores:
+            if row.debater_id not in persona_ids:
+                problems.append(f"评分里的 debater_id={row.debater_id} 不在辩手名单里")
+                continue
+            if not row.reason.strip():
+                problems.append(f"{row.debater_id} 缺少评分依据 reason")
+            own = own_claims.get(row.debater_id, set())
+            invalid = [ref for ref in row.claim_refs if ref not in own]
+            if invalid:
+                problems.append(
+                    f"{row.debater_id} 的 claim_refs 含不属于该辩手的论点："
+                    + "、".join(invalid)
+                )
+            if own and not any(ref in own for ref in row.claim_refs):
+                problems.append(
+                    f"{row.debater_id} 的 claim_refs 至少引用 1 条自己的论点"
+                )
+        scored_ids = {row.debater_id for row in verdict.scores}
+        missing_scorers = [
+            p.get("name", p["id"]) for p in self.personas if p["id"] not in scored_ids
+        ]
+        if missing_scorers:
+            problems.append("缺少这些辩手的评分：" + "、".join(missing_scorers))
+        if self.attacks:
+            if not verdict.clash_rulings:
+                problems.append("交锋列表非空，clash_rulings 至少给出 1 条焦点裁决")
+            elif len(verdict.clash_rulings) > 3:
+                problems.append("clash_rulings 最多 3 条")
+            attack_ids = {a.get("id") for a in self.attacks}
+            for ruling in verdict.clash_rulings:
+                if ruling.attack_id not in attack_ids:
+                    problems.append(
+                        f"clash_rulings 引用了不存在的 attack_id={ruling.attack_id}"
+                    )
+                if not ruling.question.strip() or not ruling.reason.strip():
+                    problems.append(
+                        f"焦点裁决 {ruling.attack_id or '?'} 的 question / reason 不能为空"
+                    )
+        elif verdict.clash_rulings:
+            problems.append("没有交锋时 clash_rulings 应为空")
+        return problems
+
+    def _sanitize_verdict(self, verdict: VerdictOut) -> None:
+        """模型两次输出仍不合规时，丢弃无法核验的引用，保留可用结果。"""
+        own_claims: dict[str, set[str]] = {}
+        for claim in self.claims:
+            own_claims.setdefault(claim.get("speaker", ""), set()).add(
+                claim.get("id", "")
+            )
+        for row in verdict.scores:
+            own = own_claims.get(row.debater_id, set())
+            row.claim_refs = [ref for ref in row.claim_refs if ref in own]
+            row.reason = row.reason.strip()
+        attack_ids = {a.get("id") for a in self.attacks}
+        clean = []
+        seen: set[str] = set()
+        for ruling in verdict.clash_rulings:
+            if (
+                ruling.attack_id not in attack_ids
+                or ruling.attack_id in seen
+                or not ruling.question.strip()
+                or not ruling.reason.strip()
+            ):
+                continue
+            clean.append(ruling)
+            seen.add(ruling.attack_id)
+        verdict.clash_rulings = clean[:3]
+
     async def _verdict(self) -> None:
         self.stage = "verdict"
         self.emit({"type": "stage", "stage": "verdict", "label": "主持人点评"})
-        messages = build_judge_messages(
-            topic=self.topic,
-            personas=self.personas,
-            transcript_text=self._transcript_text(),
-            ledger_text=self._ledger_text(),
-            votes=dict(self.votes),
-            heckles=list(self.heckles),
-            host_name=self.host.get("name", config.HOST_NAME),
-            host_traits=self.host.get("traits", ""),
-        )
         last_error: Optional[str] = None
         verdict_obj: Optional[VerdictOut] = None
-        for _ in range(2):
+        clashes_text = self._clash_text()
+        for attempt in range(2):
+            messages = build_judge_messages(
+                topic=self.topic,
+                personas=self.personas,
+                transcript_text=self._transcript_text(),
+                ledger_text=self._ledger_text(),
+                votes=dict(self.votes),
+                heckles=list(self.heckles),
+                host_name=self.host.get("name", config.HOST_NAME),
+                host_traits=self.host.get("traits", ""),
+                clashes_text=clashes_text,
+                prev_error=last_error or "",
+            )
+            candidate: Optional[VerdictOut] = None
             try:
                 if config.MOCK:
-                    text = mock.mock_verdict_text(self.personas, self.votes)
+                    text = mock.mock_verdict_text(
+                        self.personas,
+                        self.votes,
+                        attacks=self.attacks,
+                        claims=self.claims,
+                    )
                 else:
-                    text = await llm.chat_json(messages)
-                verdict_obj = VerdictOut.model_validate(extract_json_object(text))
-                break
+                    text = await llm.chat_json(messages, max_tokens=1600)
+                candidate = VerdictOut.model_validate(extract_json_object(text))
             except Exception as exc:
                 last_error = f"{type(exc).__name__}: {exc}"
+                logger.warning("裁判结果解析失败（第 %s 次）：%s", attempt + 1, exc)
+                continue
+            problems = self._validate_verdict(candidate)
+            if not problems:
+                verdict_obj = candidate
+                break
+            last_error = "；".join(problems)
+            logger.warning(
+                "裁判结果缺少必要内容（第 %s 次）：%s", attempt + 1, last_error
+            )
+            if attempt == 1:
+                self._sanitize_verdict(candidate)
+                verdict_obj = candidate
+                break
         if verdict_obj is None:
             raise RuntimeError(f"裁判结果生成失败：{last_error}")
         for row in verdict_obj.scores:
@@ -630,6 +816,24 @@ class DebateSession:
             lines.append(f"**论点**：{turn['claim']}")
             lines.append("")
             lines.append(turn["argument"])
+            breakdown = []
+            for field, label in (
+                ("evidence", "论据"),
+                ("warrant", "推理"),
+                ("impact", "影响"),
+            ):
+                value = str(turn.get(field) or "").strip()
+                if value:
+                    breakdown.append(f"- **{label}**：{value}")
+            if breakdown:
+                lines.append("")
+                lines += breakdown
+            if turn.get("attack_type"):
+                type_cn = ATTACK_TYPE_CN.get(
+                    turn["attack_type"], turn["attack_type"]
+                )
+                lines.append("")
+                lines.append(f"- **攻击类型**：{type_cn}")
             if turn.get("one_liner"):
                 lines.append("")
                 lines.append(f"> 金句：{turn['one_liner']}")
@@ -672,6 +876,30 @@ class DebateSession:
                     f"逻辑 {row.get('logic')} / 口才 {row.get('eloquence')} / "
                     f"幽默 {row.get('humor')} / 控场 {row.get('presence')} / 总分 {row.get('total')}"
                 )
+            reasons = []
+            for row in self.verdict.get("scores", []):
+                reason = str(row.get("reason") or "").strip()
+                if not reason:
+                    continue
+                refs = row.get("claim_refs") or []
+                ref_text = f"（依据 {'、'.join(refs)}）" if refs else ""
+                reasons.append(
+                    f"- {names.get(row['debater_id'], row['debater_id'])}："
+                    f"{reason}{ref_text}"
+                )
+            if reasons:
+                lines += ["", "**评分依据**：", ""] + reasons
+            rulings = self.verdict.get("clash_rulings") or []
+            if rulings:
+                lines += ["", "**焦点裁决**：", ""]
+                for ruling in rulings:
+                    winner = WINNER_CN.get(
+                        ruling.get("winner_side", "draw"), "势均力敌"
+                    )
+                    lines.append(
+                        f"- {ruling.get('question', '焦点交锋')}（{winner}）："
+                        f"{ruling.get('reason', '')}"
+                    )
             if self.verdict.get("golden_lines"):
                 lines += ["", "**金句榜**："] + [f"- {g}" for g in self.verdict["golden_lines"]]
             if self.verdict.get("verdict"):
