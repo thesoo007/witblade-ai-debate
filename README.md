@@ -70,8 +70,8 @@ sequenceDiagram
 ### 0. 获取代码
 
 ```bash
-git clone https://github.com/<你的GitHub用户名>/<仓库名>.git
-cd <仓库名>
+git clone https://github.com/<你的GitHub用户名>/witblade-ai-debate.git
+cd witblade-ai-debate
 ```
 
 ### 1. 准备环境
