@@ -13,6 +13,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from . import config, storage
+from .characters import DEFAULT_DEBATER_IDS, DEFAULT_HOST_ID, list_characters
 from .orchestrator import DebateSession, SESSIONS, create_session
 from .personas import TOPICS, random_topic
 from .security import sanitize_topic
@@ -46,6 +47,9 @@ app.add_middleware(
 class CreateIn(BaseModel):
     topic: str = ""
     rounds: int = 0
+    debater_ids: list[str] = []
+    sides: list[str] = []
+    host_id: str = ""
 
 
 class VoteIn(BaseModel):
@@ -71,6 +75,15 @@ async def topics():
     return {"topics": TOPICS}
 
 
+@app.get("/api/characters")
+async def characters():
+    return {
+        "characters": list_characters(),
+        "default_debaters": list(DEFAULT_DEBATER_IDS),
+        "default_host": DEFAULT_HOST_ID,
+    }
+
+
 @app.post("/api/session")
 async def new_session(body: CreateIn):
     try:
@@ -85,12 +98,22 @@ async def new_session(body: CreateIn):
     topic = topic or random_topic()
     rounds = body.rounds or config.DEFAULT_ROUNDS
     rounds = max(1, min(5, int(rounds)))
-    session = create_session(topic, rounds)
+    try:
+        session = create_session(
+            topic,
+            rounds,
+            debater_ids=body.debater_ids,
+            host_id=body.host_id,
+            sides=body.sides,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     return {
         "session_id": session.session_id,
         "topic": session.topic,
         "rounds": session.rounds,
         "personas": session.personas,
+        "host": session.host,
         "mock": config.MOCK,
     }
 

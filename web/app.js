@@ -13,16 +13,23 @@
 
   const state = {
     topics: [],
+    characters: [],
+    charById: {},
+    charactersLoaded: false,
+    debaterIds: [],
+    sides: {},
+    hostId: '',
     sessionId: null,
     personasById: {},
+    personaLanes: [],
+    host: null,
     mock: false,
     running: false,
     done: false,
+    replaying: false,
     abort: null,
     currentBubble: null,
-    personaLanes: [],
     turns: [],
-    replaying: false,
     votes: { pro: 0, con: 0, laugh: 0 },
   };
 
@@ -37,7 +44,7 @@
   }
 
   let toastTimer = null;
-  function showToast(msg, ms = 2400) {
+  function showToast(msg, ms = 2600) {
     const t = $('toast');
     t.textContent = msg;
     t.classList.remove('hidden');
@@ -62,6 +69,354 @@
     $('vLaugh').textContent = state.votes.laugh ?? 0;
   }
 
+  function truncateText(text, n) {
+    const s = String(text || '');
+    return s.length > n ? s.slice(0, n) + '…' : s;
+  }
+
+  // ---------------- 本地 SVG 头像（Q 版大头） ----------------
+  let avatarSeq = 0;
+
+  function avatarSvg(avatar, size = 64) {
+    const a = avatar || {};
+    const bg = a.bg || '#ffe9c7';
+    const skin = a.skin || '#ffd9b8';
+    const hairColor = a.hair_color || '#2b2b3a';
+    const outfit = a.outfit || '#7c5cff';
+    const hair = a.hair || 'short';
+    const beard = a.beard || 'none';
+    const mustache = !!a.mustache;
+    const glasses = !!a.glasses;
+    const access = a.accessory || 'none';
+    const expression = a.expression || 'smile';
+    const ink = '#1d1a2f';
+    const cid = 'av' + ++avatarSeq;
+    const p = [];
+
+    p.push(`<circle cx="60" cy="60" r="56" fill="${bg}" stroke="${ink}" stroke-width="4"/>`);
+    p.push(`<clipPath id="${cid}"><circle cx="60" cy="60" r="54"/></clipPath>`);
+    p.push(`<g clip-path="url(#${cid})">`);
+    p.push(`<path d="M16 122 Q28 88 60 88 Q92 88 104 122 Z" fill="${outfit}" stroke="${ink}" stroke-width="4"/>`);
+    p.push(`<rect x="50" y="78" width="20" height="16" rx="6" fill="${skin}" stroke="${ink}" stroke-width="4"/>`);
+    p.push(`<circle cx="28" cy="58" r="7" fill="${skin}" stroke="${ink}" stroke-width="4"/>`);
+    p.push(`<circle cx="92" cy="58" r="7" fill="${skin}" stroke="${ink}" stroke-width="4"/>`);
+    p.push(`<ellipse cx="60" cy="56" rx="31" ry="33" fill="${skin}" stroke="${ink}" stroke-width="4"/>`);
+
+    if (hair === 'curly') {
+      p.push(`<path d="M29 50 Q26 26 46 20 Q60 10 78 20 Q92 26 91 50 Q84 40 78 44 Q74 30 60 32 Q46 30 42 44 Q36 40 29 50 Z" fill="${hairColor}" stroke="${ink}" stroke-width="4"/>`);
+      p.push(`<circle cx="31" cy="48" r="7" fill="${hairColor}" stroke="${ink}" stroke-width="3"/>`);
+      p.push(`<circle cx="89" cy="48" r="7" fill="${hairColor}" stroke="${ink}" stroke-width="3"/>`);
+    } else if (hair === 'bun') {
+      p.push(`<circle cx="60" cy="18" r="11" fill="${hairColor}" stroke="${ink}" stroke-width="4"/>`);
+      p.push(`<path d="M29 50 Q28 22 60 20 Q92 22 91 50 Q84 36 60 36 Q36 36 29 50 Z" fill="${hairColor}" stroke="${ink}" stroke-width="4"/>`);
+    } else if (hair === 'wild') {
+      p.push(`<path d="M27 50 Q14 34 32 26 Q28 8 48 18 Q54 2 66 16 Q84 6 80 24 Q100 26 92 44 Q96 52 90 54 Q86 40 76 38 Q76 28 64 32 Q56 26 44 36 Q36 32 27 50 Z" fill="${hairColor}" stroke="${ink}" stroke-width="4"/>`);
+      p.push(`<path d="M28 44 Q18 52 24 62" fill="none" stroke="${ink}" stroke-width="4" stroke-linecap="round"/>`);
+      p.push(`<path d="M92 44 Q102 52 96 62" fill="none" stroke="${ink}" stroke-width="4" stroke-linecap="round"/>`);
+    } else {
+      p.push(`<path d="M29 52 Q26 20 60 18 Q94 20 91 52 Q84 38 76 40 Q68 28 52 34 Q40 30 34 42 Q31 46 29 52 Z" fill="${hairColor}" stroke="${ink}" stroke-width="4"/>`);
+    }
+
+    if (beard === 'full') {
+      p.push(`<path d="M36 68 Q40 98 60 100 Q80 98 84 68 Q78 80 60 80 Q42 80 36 68 Z" fill="${hairColor}" stroke="${ink}" stroke-width="3"/>`);
+    } else if (beard === 'goatee') {
+      p.push(`<path d="M53 84 Q60 98 67 84 Q60 88 53 84 Z" fill="${hairColor}" stroke="${ink}" stroke-width="3"/>`);
+    }
+    if (mustache) {
+      p.push(`<path d="M45 72 Q52 66 60 72 Q68 66 75 72" fill="none" stroke="${ink}" stroke-width="5" stroke-linecap="round"/>`);
+    }
+
+    if (expression === 'smile' || expression === 'grin') {
+      p.push(`<path d="M44 54 Q49 48 54 54" fill="none" stroke="${ink}" stroke-width="4" stroke-linecap="round"/>`);
+      p.push(`<path d="M66 54 Q71 48 76 54" fill="none" stroke="${ink}" stroke-width="4" stroke-linecap="round"/>`);
+    } else if (expression === 'smirk') {
+      p.push(`<circle cx="49" cy="55" r="4" fill="${ink}"/>`);
+      p.push(`<circle cx="71" cy="55" r="4" fill="${ink}"/>`);
+      p.push(`<path d="M42 45 Q49 41 56 45" fill="none" stroke="${ink}" stroke-width="3" stroke-linecap="round"/>`);
+      p.push(`<path d="M64 44 Q71 40 78 45" fill="none" stroke="${ink}" stroke-width="3" stroke-linecap="round"/>`);
+    } else if (expression === 'serious') {
+      p.push(`<circle cx="49" cy="55" r="4" fill="${ink}"/>`);
+      p.push(`<circle cx="71" cy="55" r="4" fill="${ink}"/>`);
+      p.push(`<path d="M42 44 L56 47" fill="none" stroke="${ink}" stroke-width="3" stroke-linecap="round"/>`);
+      p.push(`<path d="M78 44 L64 47" fill="none" stroke="${ink}" stroke-width="3" stroke-linecap="round"/>`);
+    } else {
+      p.push(`<circle cx="49" cy="55" r="4" fill="${ink}"/>`);
+      p.push(`<circle cx="71" cy="55" r="4" fill="${ink}"/>`);
+      p.push(`<path d="M43 45 Q49 42 55 45" fill="none" stroke="${ink}" stroke-width="3" stroke-linecap="round"/>`);
+      p.push(`<path d="M65 45 Q71 42 77 45" fill="none" stroke="${ink}" stroke-width="3" stroke-linecap="round"/>`);
+    }
+
+    p.push(`<ellipse cx="40" cy="66" rx="6" ry="3.5" fill="#ff9aa2" opacity="0.7"/>`);
+    p.push(`<ellipse cx="80" cy="66" rx="6" ry="3.5" fill="#ff9aa2" opacity="0.7"/>`);
+
+    if (expression === 'smile') {
+      p.push(`<path d="M51 76 Q60 84 69 76" fill="none" stroke="${ink}" stroke-width="4" stroke-linecap="round"/>`);
+    } else if (expression === 'grin') {
+      p.push(`<path d="M49 74 Q60 90 71 74 Z" fill="#ff6b81" stroke="${ink}" stroke-width="4" stroke-linejoin="round"/>`);
+    } else if (expression === 'smirk') {
+      p.push(`<path d="M52 77 Q60 82 70 74" fill="none" stroke="${ink}" stroke-width="4" stroke-linecap="round"/>`);
+    } else if (expression === 'serious') {
+      p.push(`<path d="M52 78 L68 78" fill="none" stroke="${ink}" stroke-width="4" stroke-linecap="round"/>`);
+    } else {
+      p.push(`<path d="M53 77 Q60 80 67 77" fill="none" stroke="${ink}" stroke-width="4" stroke-linecap="round"/>`);
+    }
+
+    if (glasses) {
+      p.push(`<rect x="38" y="48" width="22" height="16" rx="7" fill="none" stroke="${ink}" stroke-width="3.5"/>`);
+      p.push(`<rect x="60" y="48" width="22" height="16" rx="7" fill="none" stroke="${ink}" stroke-width="3.5"/>`);
+    }
+
+    if (access === 'question') {
+      p.push(`<text x="94" y="36" font-size="34" font-weight="900" fill="#3b82f6" stroke="${ink}" stroke-width="1.5" text-anchor="middle">?</text>`);
+    } else if (access === 'butterfly') {
+      p.push(`<g transform="translate(94 28) rotate(15)"><ellipse cx="-6" cy="0" rx="8" ry="6" fill="#ffb3d1" stroke="${ink}" stroke-width="2.5"/><ellipse cx="6" cy="0" rx="8" ry="6" fill="#ffb3d1" stroke="${ink}" stroke-width="2.5"/><ellipse cx="-4" cy="8" rx="5" ry="4" fill="#ffd6e7" stroke="${ink}" stroke-width="2.5"/><ellipse cx="4" cy="8" rx="5" ry="4" fill="#ffd6e7" stroke="${ink}" stroke-width="2.5"/></g>`);
+    } else if (access === 'book') {
+      p.push(`<g transform="translate(98 72) rotate(8)"><rect x="-10" y="-8" width="20" height="16" rx="2" fill="#fff6d6" stroke="${ink}" stroke-width="3"/><line x1="0" y1="-8" x2="0" y2="8" stroke="${ink}" stroke-width="2.5"/></g>`);
+    } else if (access === 'formula') {
+      p.push(`<text x="96" y="32" font-size="14" font-weight="800" fill="#7c5cff" stroke="${ink}" stroke-width="1" text-anchor="middle" transform="rotate(12 96 32)">E=mc²</text>`);
+    } else if (access === 'mic') {
+      p.push(`<g transform="translate(96 80) rotate(-18)"><rect x="-5" y="-18" width="10" height="20" rx="5" fill="#c7ccd8" stroke="${ink}" stroke-width="3"/><line x1="0" y1="2" x2="0" y2="16" stroke="${ink}" stroke-width="4"/><line x1="-6" y1="16" x2="6" y2="16" stroke="${ink}" stroke-width="4" stroke-linecap="round"/></g>`);
+    }
+
+    p.push('</g>');
+    p.push(`<circle cx="60" cy="60" r="56" fill="none" stroke="${ink}" stroke-width="4"/>`);
+    return `<svg class="avatar-svg" width="${size}" height="${size}" viewBox="0 0 120 120" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">${p.join('')}</svg>`;
+  }
+
+  // ---------------- 角色库 / 阵容选择 ----------------
+  async function loadCharacters() {
+    try {
+      const resp = await fetch('/api/characters');
+      const data = await resp.json();
+      state.characters = data.characters || [];
+      state.charById = {};
+      state.characters.forEach((c) => { state.charById[c.id] = c; });
+      state.charactersLoaded = true;
+      const defaults = (data.default_debaters || []).filter((id) => state.charById[id]);
+      state.debaterIds = defaults.length
+        ? defaults.slice()
+        : state.characters.slice(0, 3).map((c) => c.id);
+      state.hostId = state.charById[data.default_host]
+        ? data.default_host
+        : (state.characters[0] ? state.characters[0].id : '');
+      state.debaterIds = state.debaterIds.filter((id) => id !== state.hostId);
+      state.sides = {};
+      autoAssignAll();
+      renderRoster();
+      renderHostSelect();
+      renderRosterHint();
+      state.host = state.charById[state.hostId] || null;
+      renderLineup(selectionPersonas(), state.host);
+    } catch (err) {
+      $('roster').innerHTML = '<div class="placeholder">角色加载失败</div>';
+    }
+  }
+
+  function autoAssignAll() {
+    const n = state.debaterIds.length;
+    const proCount = Math.ceil(n / 2);
+    state.debaterIds.forEach((id, i) => {
+      state.sides[id] = i < proCount ? 'pro' : 'con';
+    });
+  }
+
+  function selectionPersonas() {
+    return state.debaterIds
+      .map((id) => {
+        const c = state.charById[id];
+        return c ? { ...c, side: state.sides[id] || 'pro' } : null;
+      })
+      .filter(Boolean);
+  }
+
+  function renderRoster() {
+    const box = $('roster');
+    if (!state.characters.length) {
+      box.innerHTML = '<div class="placeholder">角色加载中…</div>';
+      return;
+    }
+    box.innerHTML = state.characters.map((c) => {
+      const selected = state.debaterIds.includes(c.id);
+      const isHost = c.id === state.hostId;
+      const side = state.sides[c.id] || 'pro';
+      const sideBtn = selected
+        ? `<button class="roster-side ${side}" data-side="${esc(c.id)}" title="点击切换正反方">${SIDE_CN[side]}</button>`
+        : '';
+      const hostTag = isHost ? '<span class="host-tag">主持</span>' : '';
+      return `<div class="roster-item ${selected ? 'selected' : ''} ${isHost ? 'is-host' : ''}" data-cid="${esc(c.id)}">
+        <div class="roster-avatar">${avatarSvg(c.avatar, 46)}</div>
+        <div class="roster-info">
+          <div class="roster-name">${esc(c.name)}<span class="roster-nick">${c.nickname ? esc(c.nickname) : ''}</span>${hostTag}</div>
+          <div class="roster-title">${esc(c.era || '')} · ${esc(c.title || '')}</div>
+        </div>
+        ${sideBtn}
+      </div>`;
+    }).join('');
+
+    box.querySelectorAll('.roster-item').forEach((el) => {
+      el.addEventListener('click', (ev) => {
+        if (ev.target.closest('.roster-side')) return;
+        toggleDebater(el.dataset.cid);
+      });
+    });
+    box.querySelectorAll('.roster-side').forEach((btn) => {
+      btn.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        toggleSide(btn.dataset.side);
+      });
+    });
+  }
+
+  function renderHostSelect() {
+    const sel = $('hostSelect');
+    if (!sel) return;
+    if (!state.characters.length) {
+      sel.innerHTML = '';
+      return;
+    }
+    if (!state.charById[state.hostId]) state.hostId = state.characters[0].id;
+    sel.innerHTML = state.characters.map((c) => {
+      const label = `${c.name}${c.nickname ? '（' + c.nickname + '）' : ''}`;
+      return `<option value="${esc(c.id)}"${c.id === state.hostId ? ' selected' : ''}>${esc(label)}</option>`;
+    }).join('');
+  }
+
+  function renderRosterHint() {
+    const el = $('rosterHint');
+    if (!el) return;
+    const pro = state.debaterIds.filter((id) => state.sides[id] === 'pro').length;
+    const con = state.debaterIds.filter((id) => state.sides[id] === 'con').length;
+    const n = state.debaterIds.length;
+    if (n < 2) {
+      el.textContent = '至少选择 2 位辩手（1v1）';
+      el.className = 'roster-hint warn';
+      return;
+    }
+    if (n > 4) {
+      el.textContent = '最多选择 4 位辩手（2v2）';
+      el.className = 'roster-hint warn';
+      return;
+    }
+    if (!pro || !con) {
+      el.textContent = `当前：正方 ${pro} · 反方 ${con}，两方都至少需要 1 位`;
+      el.className = 'roster-hint warn';
+      return;
+    }
+    el.textContent = `已选 ${n} 位：正方 ${pro} · 反方 ${con}（${pro}v${con}）`;
+    el.className = 'roster-hint';
+  }
+
+  function toggleDebater(id) {
+    if (state.running) {
+      showToast('辩论进行中，结束后再改阵容');
+      return;
+    }
+    if (state.hostId === id) {
+      showToast('先把主持人换成别人，再让 TA 当辩手');
+      return;
+    }
+    const idx = state.debaterIds.indexOf(id);
+    if (idx >= 0) {
+      state.debaterIds.splice(idx, 1);
+      delete state.sides[id];
+    } else {
+      if (state.debaterIds.length >= 4) {
+        showToast('最多选 4 位辩手（2v2）');
+        return;
+      }
+      state.debaterIds.push(id);
+      const pro = state.debaterIds.filter((x) => x !== id && state.sides[x] === 'pro').length;
+      const con = state.debaterIds.filter((x) => x !== id && state.sides[x] === 'con').length;
+      state.sides[id] = pro <= con ? 'pro' : 'con';
+    }
+    renderRoster();
+    renderRosterHint();
+    renderLineup(selectionPersonas(), state.charById[state.hostId] || null);
+  }
+
+  function toggleSide(id) {
+    if (state.running) {
+      showToast('辩论进行中，结束后再调整立场');
+      return;
+    }
+    if (!state.debaterIds.includes(id)) return;
+    state.sides[id] = state.sides[id] === 'pro' ? 'con' : 'pro';
+    renderRoster();
+    renderRosterHint();
+    renderLineup(selectionPersonas(), state.charById[state.hostId] || null);
+  }
+
+  function onHostChange() {
+    if (state.running) {
+      showToast('辩论进行中，结束后再换主持人');
+      renderHostSelect();
+      return;
+    }
+    const id = $('hostSelect').value;
+    state.hostId = id;
+    const idx = state.debaterIds.indexOf(id);
+    if (idx >= 0) {
+      state.debaterIds.splice(idx, 1);
+      delete state.sides[id];
+      showToast('该角色已改为主持人');
+    }
+    renderRoster();
+    renderRosterHint();
+    state.host = state.charById[id] || null;
+    renderLineup(selectionPersonas(), state.host);
+  }
+
+  function validateSelection() {
+    if (!state.charactersLoaded) return '角色还没加载好，稍等再试';
+    const pro = state.debaterIds.filter((id) => state.sides[id] === 'pro').length;
+    const con = state.debaterIds.filter((id) => state.sides[id] === 'con').length;
+    if (state.debaterIds.length < 2) return '至少选择 2 位辩手（1v1）';
+    if (state.debaterIds.length > 4) return '最多选择 4 位辩手（2v2）';
+    if (!pro || !con) return '正方和反方都至少需要 1 位辩手';
+    if (!state.hostId) return '请选择主持人';
+    if (state.debaterIds.includes(state.hostId)) return '主持人不能同时担任辩手';
+    return '';
+  }
+
+  // ---------------- 舞台阵容（Q 版角色席） ----------------
+  function lineupCard(p, isHost) {
+    const side = p.side || '';
+    const badge = isHost
+      ? '<span class="side-badge host">主持</span>'
+      : `<span class="side-badge ${esc(side)}">${SIDE_CN[side] || ''}</span>`;
+    return `<div class="lineup-card ${isHost ? 'host' : esc(side)}" data-id="${esc(p.id)}" style="--speaker-color:${esc(p.color || '#7c5cff')}">
+      <div class="lineup-avatar">${avatarSvg(p.avatar, 62)}</div>
+      <div class="lineup-name">${esc(p.name)}${badge}</div>
+      <div class="lineup-title">${esc(p.title || p.era || '')}</div>
+    </div>`;
+  }
+
+  function renderLineup(personas, host) {
+    const box = $('lineup');
+    if (!box) return;
+    const list = (personas || []).filter(Boolean);
+    state.personaLanes = list.slice();
+    state.personasById = {};
+    list.forEach((p) => { state.personasById[p.id] = p; });
+    state.host = host || null;
+    if (!list.length && !host) {
+      box.innerHTML = '';
+      box.classList.add('hidden');
+      return;
+    }
+    box.classList.remove('hidden');
+    const html = list.map((p) => lineupCard(p, false));
+    if (host) html.push(lineupCard(host, true));
+    box.innerHTML = html.join('');
+  }
+
+  function highlightSpeaker(id) {
+    document.querySelectorAll('.lineup-card').forEach((card) => {
+      card.classList.toggle('active', card.dataset.id === id);
+    });
+  }
+
+  // ---------------- 话题 ----------------
   async function loadTopics() {
     try {
       const resp = await fetch('/api/topics');
@@ -81,30 +436,7 @@
     $('topicInput').value = topic;
   }
 
-  function renderPersonas(personas) {
-    const box = $('personas');
-    if (!personas || !personas.length) {
-      state.personaLanes = [];
-      box.innerHTML = '<div class="placeholder">开局后揭晓</div>';
-      renderGraph();
-      return;
-    }
-    state.personasById = {};
-    state.personaLanes = personas.slice();
-    box.innerHTML = personas.map((p) => {
-      state.personasById[p.id] = p;
-      const initial = (p.name || '?').slice(0, 2);
-      return `<div class="persona" style="--c:${esc(p.color || '#7c5cff')}">
-        <div class="persona-avatar" style="background:${esc(p.color || '#7c5cff')}">${esc(initial)}</div>
-        <div class="persona-info">
-          <div class="persona-name">${esc(p.name)}<span class="persona-style">${esc(p.style || '')}</span></div>
-          <span class="persona-side ${esc(p.side)}">${SIDE_CN[p.side] || esc(p.side)}</span>
-        </div>
-      </div>`;
-    }).join('');
-    renderGraph();
-  }
-
+  // ---------------- 发言 / 结算 ----------------
   function resetFeed() {
     $('feed').innerHTML = '';
     state.currentBubble = null;
@@ -112,12 +444,109 @@
     renderGraph();
   }
 
-  // ---------------- 论点关系图（纯 SVG 自绘） ----------------
-  function truncateText(text, n) {
-    const s = String(text || '');
-    return s.length > n ? s.slice(0, n) + '…' : s;
+  function addBubble({ name, side, color, stage, persona }) {
+    const feed = $('feed');
+    const p = persona || {};
+    const el = document.createElement('div');
+    el.className = 'bubble streaming';
+    el.style.setProperty('--speaker-color', color || '#7c5cff');
+    el.innerHTML = `
+      <div class="bubble-avatar">${avatarSvg(p.avatar, 66)}</div>
+      <div class="bubble-body">
+        <div class="bubble-head">
+          <span class="name">${esc(name)}</span>
+          <span class="bubble-title">${esc(p.title || p.era || '')}</span>
+          <span class="side-badge ${esc(side)}">${SIDE_CN[side] || esc(side)}</span>
+          <span class="stage-tag">${esc(stage)}</span>
+        </div>
+        <div class="claim"></div>
+        <div class="arg"></div>
+        <div class="one-liner"></div>
+        <div class="meta-line"></div>
+      </div>
+    `;
+    feed.appendChild(el);
+    scrollFeed();
+    return {
+      el,
+      claimEl: el.querySelector('.claim'),
+      argEl: el.querySelector('.arg'),
+      oneEl: el.querySelector('.one-liner'),
+      metaEl: el.querySelector('.meta-line'),
+    };
   }
 
+  function addHeckleBubble(text) {
+    const feed = $('feed');
+    const el = document.createElement('div');
+    el.className = 'bubble heckle';
+    el.innerHTML = `
+      <div class="bubble-avatar heckle-avatar">📣</div>
+      <div class="bubble-body">
+        <div class="bubble-head">
+          <span class="name">观众</span>
+          <span class="stage-tag">插话</span>
+        </div>
+        <div class="arg">${esc(text)}</div>
+      </div>
+    `;
+    feed.appendChild(el);
+    scrollFeed();
+  }
+
+  function addSystemBubble(text) {
+    const feed = $('feed');
+    const el = document.createElement('div');
+    el.className = 'bubble system';
+    el.innerHTML = `<div class="bubble-body"><div class="arg">${esc(text)}</div></div>`;
+    feed.appendChild(el);
+    scrollFeed();
+  }
+
+  function renderVerdict(v) {
+    const feed = $('feed');
+    const names = {};
+    Object.values(state.personasById).forEach((p) => { names[p.id] = p.name; });
+    const host = state.host || {};
+    const best = state.personasById[v.best_debater] || null;
+    const rows = (v.scores || []).map((s) => `
+      <tr>
+        <td>${esc(names[s.debater_id] || s.debater_id)}</td>
+        <td>${s.logic ?? 0}</td>
+        <td>${s.eloquence ?? 0}</td>
+        <td>${s.humor ?? 0}</td>
+        <td>${s.presence ?? 0}</td>
+        <td class="total">${s.total ?? 0}</td>
+      </tr>`).join('');
+    const el = document.createElement('div');
+    el.className = 'verdict-card';
+    el.innerHTML = `
+      <div class="verdict-host">
+        <div class="verdict-avatar">${avatarSvg(host.avatar, 64)}</div>
+        <div class="verdict-host-info">
+          <div class="verdict-host-name">${esc(host.name || '主持人')} <span class="host-tag">主持</span></div>
+          <div class="verdict-host-title">${esc(host.title || host.era || '主持人点评')}</div>
+        </div>
+      </div>
+      <div class="verdict-head">
+        <span>🏆 主持人点评</span>
+        <span class="verdict-best">${best ? avatarSvg(best.avatar, 34) : ''} 最佳辩手：${esc(names[v.best_debater] || v.best_debater || '—')}</span>
+      </div>
+      <table class="score-table">
+        <thead>
+          <tr><th>辩手</th><th>逻辑40</th><th>口才30</th><th>幽默20</th><th>控场10</th><th>总分</th></tr>
+        </thead>
+        <tbody>${rows}</tbody>
+      </table>
+      <div class="golden">${(v.golden_lines || []).map((g) => `<span class="golden-line">✨ ${esc(g)}</span>`).join('')}</div>
+      ${v.verdict ? `<div class="verdict-text">🎤 ${esc(v.verdict)}</div>` : ''}
+      ${v.summary ? `<div class="verdict-summary">${esc(v.summary)}</div>` : ''}
+    `;
+    feed.appendChild(el);
+    scrollFeed();
+  }
+
+  // ---------------- 论点关系图（纯 SVG 自绘） ----------------
   function resetGraphHighlight() {
     const svg = $('graphSvg');
     const tip = $('graphTip');
@@ -125,7 +554,7 @@
     svg.querySelectorAll('.g-node').forEach((n) => n.classList.remove('active'));
     svg.querySelectorAll('.g-edge').forEach((e) => {
       e.classList.remove('active');
-      e.setAttribute('opacity', '0.55');
+      e.setAttribute('opacity', '0.7');
     });
     if (tip) tip.textContent = '把鼠标移到节点/箭头上可以查看论点与金句。';
   }
@@ -142,7 +571,7 @@
       const related =
         e.getAttribute('data-from') === claimId || e.getAttribute('data-to') === claimId;
       e.classList.toggle('active', related);
-      e.setAttribute('opacity', related ? '1' : '0.18');
+      e.setAttribute('opacity', related ? '1' : '0.15');
     });
     const stage = STAGE_CN[t.stage] || t.stage || '';
     const one = t.one_liner ? `｜金句：${t.one_liner}` : '';
@@ -162,7 +591,7 @@
       const related =
         e.getAttribute('data-from') === from && e.getAttribute('data-to') === to;
       e.classList.toggle('active', related);
-      e.setAttribute('opacity', related ? '1' : '0.18');
+      e.setAttribute('opacity', related ? '1' : '0.15');
     });
   }
 
@@ -194,7 +623,7 @@
       laneTurns[t.speaker].push(t);
     });
 
-    const maxRows = Math.max(1, ...Object.values(laneTurns).map((a) => a.length));
+    const maxRows = Math.max(1, ...Object.values(laneTurns).map((arr) => arr.length));
     const colW = 240;
     const padX = 30;
     const padY = 16;
@@ -221,20 +650,20 @@
 
     let html = `<defs>
       <marker id="gArrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
-        <path d="M 0 0 L 10 5 L 0 10 z" fill="#b7aaff"></path>
+        <path d="M 0 0 L 10 5 L 0 10 z" fill="#1d1a2f"></path>
       </marker>
     </defs>`;
 
     lanes.forEach((p, li) => {
       const cx = padX + li * colW + colW / 2;
-      html += `<text x="${cx}" y="12" text-anchor="middle" fill="#a9a9c4" font-size="12" font-weight="700">${esc(p.name || p.id)}</text>`;
+      html += `<text x="${cx}" y="12" text-anchor="middle" fill="#4a4664" font-size="12" font-weight="800">${esc(p.name || p.id)}</text>`;
     });
 
     turns.forEach((t) => {
       const target = t.rebuttal_to ? pos[t.rebuttal_to] : null;
       const src = pos[t.claim_id];
       if (!target || !src) return;
-      const color = t.color || '#9a8cff';
+      const color = t.color || '#7c5cff';
       let sy;
       let ty;
       if (target.y >= src.y) {
@@ -254,18 +683,18 @@
         const midY = (sy + ty) / 2;
         d = `M ${sx} ${sy} C ${sx} ${midY}, ${tx} ${midY}, ${tx} ${ty}`;
       }
-      html += `<path class="g-edge" data-from="${esc(t.claim_id)}" data-to="${esc(t.rebuttal_to)}" d="${d}" fill="none" stroke="${esc(color)}" stroke-width="2" opacity="0.55" marker-end="url(#gArrow)"></path>`;
+      html += `<path class="g-edge" data-from="${esc(t.claim_id)}" data-to="${esc(t.rebuttal_to)}" d="${d}" fill="none" stroke="${esc(color)}" stroke-width="2.4" opacity="0.7" marker-end="url(#gArrow)"></path>`;
     });
 
     turns.forEach((t) => {
       const p = pos[t.claim_id];
       if (!p) return;
-      const color = t.color || '#9a8cff';
+      const color = t.color || '#7c5cff';
       const label = `${t.claim_id} · ${truncateText(t.claim, 9)}`;
       html += `<g class="g-node" data-claim="${esc(t.claim_id)}">
-        <rect x="${p.x - nodeW / 2}" y="${p.y - nodeH / 2}" rx="10" width="${nodeW}" height="${nodeH}" fill="#161428" stroke="${esc(color)}" stroke-width="1.5"></rect>
-        <circle cx="${p.x - nodeW / 2 + 14}" cy="${p.y}" r="4" fill="${esc(color)}"></circle>
-        <text x="${p.x - nodeW / 2 + 26}" y="${p.y + 4}" fill="#e6e6f5" font-size="11">${esc(label)}</text>
+        <rect x="${p.x - nodeW / 2}" y="${p.y - nodeH / 2}" rx="10" width="${nodeW}" height="${nodeH}" fill="#ffffff" stroke="${esc(color)}" stroke-width="2.4"></rect>
+        <circle cx="${p.x - nodeW / 2 + 14}" cy="${p.y}" r="4.5" fill="${esc(color)}"></circle>
+        <text x="${p.x - nodeW / 2 + 26}" y="${p.y + 4}" fill="#1d1a2f" font-size="11" font-weight="700">${esc(label)}</text>
       </g>`;
     });
     svg.innerHTML = html;
@@ -286,112 +715,35 @@
     if (tip) tip.textContent = '把鼠标移到节点/箭头上可以查看论点与金句。';
   }
 
-  function addBubble({ name, side, color, stage }) {
-    const feed = $('feed');
-    const el = document.createElement('div');
-    el.className = 'bubble streaming';
-    el.style.setProperty('--speaker-color', color || '#7c5cff');
-    el.innerHTML = `
-      <div class="bubble-head">
-        <span class="avatar">🎤</span>
-        <span class="name">${esc(name)}</span>
-        <span class="side-badge ${esc(side)}">${SIDE_CN[side] || esc(side)}</span>
-        <span class="stage-tag">${esc(stage)}</span>
-      </div>
-      <div class="claim"></div>
-      <div class="arg"></div>
-      <div class="one-liner"></div>
-      <div class="meta-line"></div>
-    `;
-    feed.appendChild(el);
-    scrollFeed();
-    return {
-      el,
-      claimEl: el.querySelector('.claim'),
-      argEl: el.querySelector('.arg'),
-      oneEl: el.querySelector('.one-liner'),
-      metaEl: el.querySelector('.meta-line'),
-    };
-  }
-
-  function addHeckleBubble(text) {
-    const feed = $('feed');
-    const el = document.createElement('div');
-    el.className = 'bubble heckle';
-    el.innerHTML = `
-      <div class="bubble-head">
-        <span class="avatar">📣</span>
-        <span class="name">观众</span>
-        <span class="stage-tag">插话</span>
-      </div>
-      <div class="arg">${esc(text)}</div>
-    `;
-    feed.appendChild(el);
-    scrollFeed();
-  }
-
-  function addSystemBubble(text) {
-    const feed = $('feed');
-    const el = document.createElement('div');
-    el.className = 'bubble system';
-    el.textContent = text;
-    feed.appendChild(el);
-    scrollFeed();
-  }
-
-  function renderVerdict(v) {
-    const feed = $('feed');
-    const names = {};
-    Object.values(state.personasById).forEach((p) => { names[p.id] = p.name; });
-    const rows = (v.scores || []).map((s) => `
-      <tr>
-        <td>${esc(names[s.debater_id] || s.debater_id)}</td>
-        <td>${s.logic ?? 0}</td>
-        <td>${s.eloquence ?? 0}</td>
-        <td>${s.humor ?? 0}</td>
-        <td>${s.presence ?? 0}</td>
-        <td class="total">${s.total ?? 0}</td>
-      </tr>`).join('');
-    const el = document.createElement('div');
-    el.className = 'verdict-card';
-    el.innerHTML = `
-      <div class="verdict-head">
-        <span>🏆 主持人点评</span>
-        <span class="verdict-best">最佳辩手：${esc(names[v.best_debater] || v.best_debater || '—')}</span>
-      </div>
-      <table class="score-table">
-        <thead>
-          <tr><th>辩手</th><th>逻辑40</th><th>口才30</th><th>幽默20</th><th>控场10</th><th>总分</th></tr>
-        </thead>
-        <tbody>${rows}</tbody>
-      </table>
-      <div class="golden">${(v.golden_lines || []).map((g) => `<span class="golden-line">✨ ${esc(g)}</span>`).join('')}</div>
-      ${v.verdict ? `<div class="verdict-text">🎤 ${esc(v.verdict)}</div>` : ''}
-      ${v.summary ? `<div class="verdict-summary">${esc(v.summary)}</div>` : ''}
-    `;
-    feed.appendChild(el);
-    scrollFeed();
-  }
-
+  // ---------------- SSE 事件处理 ----------------
   function handleEvent(ev) {
     switch (ev.type) {
-      case 'meta':
+      case 'meta': {
         state.mock = !!ev.mock;
-        if (ev.personas) renderPersonas(ev.personas);
+        const hostObj =
+          ev.host && typeof ev.host === 'object' ? ev.host : state.host;
+        if (hostObj && typeof hostObj === 'object') state.host = hostObj;
+        if (ev.personas) renderLineup(ev.personas, hostObj);
+        renderGraph();
         break;
+      }
 
       case 'stage':
         $('stageLabel').textContent = ev.label || STAGE_CN[ev.stage] || ev.stage;
         break;
 
-      case 'turn_start':
+      case 'turn_start': {
+        const p = state.personasById[ev.speaker] || {};
         state.currentBubble = addBubble({
-          name: ev.name,
-          side: ev.side,
-          color: ev.color,
+          name: ev.name || p.name || '辩手',
+          side: ev.side || p.side || 'pro',
+          color: ev.color || p.color || '#7c5cff',
           stage: STAGE_CN[ev.stage] || ev.stage,
+          persona: p,
         });
+        highlightSpeaker(ev.speaker);
         break;
+      }
 
       case 'turn_token':
         if (state.currentBubble) {
@@ -416,11 +768,7 @@
           b.el.classList.remove('streaming');
           b.claimEl.textContent = t.claim || '';
           b.argEl.textContent = t.argument || '';
-          if (t.one_liner) {
-            b.oneEl.textContent = `“${t.one_liner}”`;
-          } else {
-            b.oneEl.textContent = '';
-          }
+          b.oneEl.textContent = t.one_liner ? `“${t.one_liner}”` : '';
           const parts = [];
           if (t.rebuttal_to) parts.push(`回应 ${t.rebuttal_to}`);
           parts.push(`置信度 ${Math.round((t.confidence ?? 0) * 100)}%`);
@@ -441,9 +789,11 @@
         addHeckleBubble(ev.text);
         break;
 
-      case 'verdict':
+      case 'verdict': {
         renderVerdict(ev.verdict || {});
+        highlightSpeaker((ev.verdict || {}).best_debater || null);
         break;
+      }
 
       case 'error':
         showToast('出错了：' + (ev.message || '未知错误'), 5000);
@@ -527,15 +877,27 @@
 
   async function startDebate() {
     if (state.running) return;
+    const invalid = validateSelection();
+    if (invalid) {
+      showToast(invalid);
+      return;
+    }
     const topic = $('topicInput').value.trim();
     const rounds = parseInt($('roundsSelect').value, 10) || 2;
+    const payload = {
+      topic,
+      rounds,
+      debater_ids: state.debaterIds.slice(),
+      sides: state.debaterIds.map((id) => state.sides[id] || 'pro'),
+      host_id: state.hostId,
+    };
     $('startBtn').disabled = true;
     setStatus('创建中…', 'live');
     try {
       const resp = await fetch('/api/session', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ topic, rounds }),
+        body: JSON.stringify(payload),
       });
       const data = await resp.json().catch(() => ({}));
       if (!resp.ok) {
@@ -548,8 +910,9 @@
       state.replaying = false;
       state.running = true;
       state.personasById = {};
+      state.turns = [];
       resetFeed();
-      renderPersonas(data.personas || []);
+      renderLineup(data.personas || [], data.host || null);
       if (data.topic) $('topicInput').value = data.topic;
       $('modeBadge').classList.toggle('hidden', !data.mock);
       $('modeBadge').textContent = data.mock ? '离线演示模式' : 'DeepSeek 实时';
@@ -621,6 +984,7 @@
     }
   }
 
+  // ---------------- 历史回放 ----------------
   async function loadHistory() {
     const box = $('historyList');
     if (!box) return;
@@ -671,7 +1035,9 @@
       state.turns = [];
       $('startBtn').disabled = true;
       resetFeed();
-      renderPersonas(snap.personas || []);
+      const hostObj =
+        snap.host && typeof snap.host === 'object' ? snap.host : null;
+      renderLineup(snap.personas || [], hostObj);
       if (snap.topic) $('topicInput').value = snap.topic;
       updateVotes(snap.votes || { pro: 0, con: 0, laugh: 0 });
       $('modeBadge').classList.remove('hidden');
@@ -721,10 +1087,12 @@
 
   function init() {
     loadTopics();
+    loadCharacters();
     loadHistory();
     $('drawBtn').addEventListener('click', drawTopic);
     $('startBtn').addEventListener('click', startDebate);
     $('heckleBtn').addEventListener('click', sendHeckle);
+    $('hostSelect').addEventListener('change', onHostChange);
     $('heckleInput').addEventListener('keydown', (e) => {
       if (e.key === 'Enter') sendHeckle();
     });
@@ -743,11 +1111,13 @@
       state.replaying = false;
       state.currentBubble = null;
       resetFeed();
-      renderPersonas([]);
+      state.host = state.charById[state.hostId] || null;
+      renderLineup(selectionPersonas(), state.host);
       $('stageLabel').textContent = '等待开场…';
       setStatus('待机', '');
       updateVotes({ pro: 0, con: 0, laugh: 0 });
       $('newBtn').classList.add('hidden');
+      $('modeBadge').classList.add('hidden');
     });
   }
 

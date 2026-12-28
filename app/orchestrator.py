@@ -8,8 +8,8 @@ from dataclasses import dataclass, field
 from typing import Optional
 
 from . import config, llm, mock, storage
+from .characters import build_cast
 from .models import TurnOut, VerdictOut
-from .personas import make_personas  # noqa: F401  (导出给 main 用)
 from .prompts import SIDE_CN, STAGE_CN, build_judge_messages, build_turn_messages
 from .security import sanitize_heckle
 from .utils import (
@@ -35,6 +35,7 @@ class DebateSession:
     rounds: int
     personas: list[dict]
     created_at: float = field(default_factory=time.time)
+    host: dict = field(default_factory=dict)
     claims: list[dict] = field(default_factory=list)
     attacks: list[dict] = field(default_factory=list)
     transcript: list[dict] = field(default_factory=list)
@@ -95,6 +96,7 @@ class DebateSession:
             personas=list(snapshot.get("personas") or []),
             created_at=float(snapshot.get("created_at", time.time())),
         )
+        session.host = dict(snapshot.get("host") or {})
         session.claims = list(snapshot.get("claims") or [])
         session.attacks = list(snapshot.get("attacks") or [])
         session.transcript = list(snapshot.get("transcript") or [])
@@ -157,6 +159,7 @@ class DebateSession:
             "stage": self.stage,
             "done": self.done,
             "personas": self.personas,
+            "host": self.host,
             "transcript": self.transcript,
             "claims": self.claims,
             "attacks": self.attacks,
@@ -416,7 +419,8 @@ class DebateSession:
             ledger_text=self._ledger_text(),
             votes=dict(self.votes),
             heckles=list(self.heckles),
-            host_name=config.HOST_NAME,
+            host_name=self.host.get("name", config.HOST_NAME),
+            host_traits=self.host.get("traits", ""),
         )
         last_error: Optional[str] = None
         verdict_obj: Optional[VerdictOut] = None
@@ -449,8 +453,8 @@ class DebateSession:
                     "topic": self.topic,
                     "rounds": self.rounds,
                     "personas": self.personas,
+                    "host": self.host,
                     "mock": config.MOCK,
-                    "host": config.HOST_NAME,
                 }
             )
             await self._opening()
@@ -472,6 +476,7 @@ class DebateSession:
             "# 《辞锋 Witblade》辩论记录",
             "",
             f"- 话题：{self.topic}",
+            f"- 主持人：{self.host.get('name', '—')}",
             f"- 场次：{self.session_id}",
             f"- 票数：支持 {self.votes['pro']} / 反对 {self.votes['con']} / 笑死 {self.votes['laugh']}",
             f"- 导出时间：{time.strftime('%Y-%m-%d %H:%M:%S')}",
@@ -531,16 +536,30 @@ class DebateSession:
             if self.verdict.get("summary"):
                 lines += ["", f"**总结**：{self.verdict['summary']}"]
             lines.append("")
+        lines += [
+            "---",
+            "> 注：本场为 AI 角色演绎，非真实历史人物原话，仅供娱乐与学习。",
+        ]
         return "\n".join(lines)
 
 
-def create_session(topic: str, rounds: int) -> DebateSession:
+def create_session(
+    topic: str,
+    rounds: int,
+    debater_ids: list[str] | None = None,
+    host_id: str | None = None,
+    sides: list[str] | None = None,
+) -> DebateSession:
+    personas, host = build_cast(
+        debater_ids=debater_ids, sides=sides, host_id=host_id
+    )
     session_id = f"d{int(time.time() * 1000) % 100000000:08d}"
     session = DebateSession(
         session_id=session_id,
         topic=topic,
         rounds=rounds,
-        personas=make_personas(),
+        personas=personas,
+        host=host,
     )
     SESSIONS[session_id] = session
     session._persist()

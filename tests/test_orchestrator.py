@@ -2,8 +2,8 @@
 import asyncio
 
 from app import config, storage
+from app.characters import build_cast
 from app.orchestrator import DebateSession
-from app.personas import make_personas
 
 
 def test_mock_debate_runs_and_persists(tmp_path, monkeypatch):
@@ -13,11 +13,16 @@ def test_mock_debate_runs_and_persists(tmp_path, monkeypatch):
     storage.init_db()
     monkeypatch.setattr(config, "MOCK", True)
 
+    personas, host = build_cast(
+        debater_ids=["socrates", "zhuangzi", "luxun"],
+        host_id="jiangwen",
+    )
     session = DebateSession(
         session_id="t1",
         topic="测试话题",
         rounds=1,
-        personas=make_personas(),
+        personas=personas,
+        host=host,
     )
     asyncio.run(session.run())
 
