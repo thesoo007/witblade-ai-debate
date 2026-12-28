@@ -206,13 +206,36 @@ class DebateSession:
             )
         return "\n".join(lines)
 
-    def _recent_text(self, n: int = 4) -> str:
+    def _recent_text(self, n: int = 6) -> str:
         recent = self.transcript[-n:]
         return "\n".join(
             f"[{STAGE_CN.get(t['stage'], t['stage'])}] {t['speaker_name']}"
             f"（{SIDE_CN[t['side']]}）：{t['argument']}"
             for t in recent
         )
+
+    def _pending_text(self, persona_id: str) -> str:
+        """列出该辩手尚未回应的攻击（来自账本）。"""
+        claim_by_id = {c["id"]: c for c in self.claims}
+        lines = []
+        for attack in self.attacks:
+            if attack.get("answered"):
+                continue
+            if attack.get("target_speaker") != persona_id:
+                continue
+            src = claim_by_id.get(attack.get("source_claim"))
+            if not src:
+                continue
+            tgt = claim_by_id.get(attack.get("target_claim"))
+            target_text = tgt.get("text", "") if tgt else ""
+            lines.append(
+                f"- 攻击者 {src.get('speaker_name', '?')} 的论点 {src.get('id')}："
+                f"「{src.get('text', '')}」——反驳的是你的论点 {attack.get('target_claim')}"
+                f"「{target_text}」。回应时把 rebuttal_to 填 {src.get('id')}"
+            )
+            if len(lines) >= 3:
+                break
+        return "\n".join(lines)
 
     def _transcript_text(self) -> str:
         return "\n".join(
@@ -254,15 +277,23 @@ class DebateSession:
             return f"立场错误：你必须站在{SIDE_CN[persona['side']]}立场"
         if turn.stage != stage:
             return f"stage 应为 {stage}"
+        claim_ids = {c["id"] for c in self.claims}
+        if turn.rebuttal_to and turn.rebuttal_to not in claim_ids:
+            return f"rebuttal_to={turn.rebuttal_to} 不在论点账本里，请从账本中选真实存在的 id"
         if stage == "debate":
-            claim_ids = {c["id"] for c in self.claims}
             if not turn.rebuttal_to:
                 return "自由辩论阶段必须把 rebuttal_to 填成论点账本里的一个具体论点 id"
-            if turn.rebuttal_to not in claim_ids:
-                return f"rebuttal_to={turn.rebuttal_to} 不在论点账本里，请从账本中选真实存在的 id"
             target = next(c for c in self.claims if c["id"] == turn.rebuttal_to)
             if target["speaker"] == persona["id"]:
                 return "不能攻击自己上一轮的论点，请回应对方的论点"
+        if stage == "closing" and not config.MOCK:
+            pending_ids = {
+                a.get("source_claim")
+                for a in self.attacks
+                if not a.get("answered") and a.get("target_speaker") == persona["id"]
+            }
+            if pending_ids and turn.rebuttal_to not in pending_ids:
+                return "你的结辩里必须先回应一条还没回应的攻击，把攻击者的论点 id 填进 rebuttal_to"
         if not config.MOCK:
             new_bigrams = char_bigrams(turn.claim + " " + turn.argument)
             for prev in self.transcript:
@@ -293,6 +324,7 @@ class DebateSession:
         semantic_failures = 0
         ledger_text = self._ledger_text()
         recent_text = self._recent_text()
+        pending_text = self._pending_text(persona["id"])
         for attempt in range(MAX_ATTEMPTS):
             if attempt > 0:
                 self.emit({"type": "turn_reset"})
@@ -305,6 +337,7 @@ class DebateSession:
                 votes=dict(self.votes),
                 heckles=list(self.heckles),
                 prev_error=last_error,
+                pending_text=pending_text,
             )
             raw_parts: list[str] = []
             sent = 0
@@ -376,20 +409,21 @@ class DebateSession:
                 ):
                     attack["answered"] = True
 
-            # 本轮发起的新攻击
-            target = next((c for c in self.claims if c["id"] == turn.rebuttal_to), None)
-            if target and target["speaker"] != persona["id"]:
-                self.attacks.append(
-                    {
-                        "id": f"a{len(self.attacks) + 1}",
-                        "from": persona["id"],
-                        "from_name": persona["name"],
-                        "target_claim": target["id"],
-                        "target_speaker": target["speaker"],
-                        "source_claim": claim_id,
-                        "answered": False,
-                    }
-                )
+            # 本轮发起的新攻击（结辩不产生新攻击，避免制造无法回应的攻击）
+            if turn.stage != "closing":
+                target = next((c for c in self.claims if c["id"] == turn.rebuttal_to), None)
+                if target and target["speaker"] != persona["id"]:
+                    self.attacks.append(
+                        {
+                            "id": f"a{len(self.attacks) + 1}",
+                            "from": persona["id"],
+                            "from_name": persona["name"],
+                            "target_claim": target["id"],
+                            "target_speaker": target["speaker"],
+                            "source_claim": claim_id,
+                            "answered": False,
+                        }
+                    )
         return claim
 
     async def _run_turn(self, persona: dict, stage: str) -> dict:
