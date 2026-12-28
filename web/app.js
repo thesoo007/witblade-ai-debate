@@ -279,6 +279,9 @@
         ? `<button class="roster-side ${side}" data-side="${esc(c.id)}" title="点击切换正反方">${SIDE_CN[side]}</button>`
         : '';
       const hostTag = isHost ? '<span class="host-tag">主持</span>' : '';
+      const hostBtn = isHost
+        ? ''
+        : `<button class="roster-host" data-host="${esc(c.id)}" title="设为主持人">🎙</button>`;
       const delBtn =
         c.source === 'custom'
           ? `<button class="roster-del" data-del="${esc(c.id)}" title="删除自定义角色">✕</button>`
@@ -290,13 +293,20 @@
           <div class="roster-title">${esc(c.era || '')} · ${esc(c.title || '')}</div>
         </div>
         ${sideBtn}
+        ${hostBtn}
         ${delBtn}
       </div>`;
     }).join('');
 
     box.querySelectorAll('.roster-item').forEach((el) => {
       el.addEventListener('click', (ev) => {
-        if (ev.target.closest('.roster-side') || ev.target.closest('.roster-del')) return;
+        if (
+          ev.target.closest('.roster-side') ||
+          ev.target.closest('.roster-host') ||
+          ev.target.closest('.roster-del')
+        ) {
+          return;
+        }
         toggleDebater(el.dataset.cid);
       });
     });
@@ -304,6 +314,12 @@
       btn.addEventListener('click', (ev) => {
         ev.stopPropagation();
         toggleSide(btn.dataset.side);
+      });
+    });
+    box.querySelectorAll('.roster-host').forEach((btn) => {
+      btn.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        setHost(btn.dataset.host);
       });
     });
     box.querySelectorAll('.roster-del').forEach((btn) => {
@@ -359,7 +375,7 @@
       return;
     }
     if (state.hostId === id) {
-      showToast('先把主持人换成别人，再让 TA 当辩手');
+      promoteHostToDebater();
       return;
     }
     const idx = state.debaterIds.indexOf(id);
@@ -389,24 +405,101 @@
     renderLineup(selectionPersonas(), state.charById[state.hostId] || null);
   }
 
-  function onHostChange() {
+  function setHost(id) {
     if (state.running) {
       showToast('辩论进行中，结束后再换主持人');
       renderHostSelect();
       return;
     }
-    const id = $('hostSelect').value;
-    state.hostId = id;
+    const target = state.charById[id];
+    if (!target || id === state.hostId) return;
+    const oldHostId = state.hostId;
+    const oldHost = state.charById[oldHostId];
     const idx = state.debaterIds.indexOf(id);
+    let swapped = false;
     if (idx >= 0) {
-      state.debaterIds.splice(idx, 1);
-      delete state.sides[id];
-      showToast('该角色已改为主持人');
+      if (oldHost) {
+        // 指定一位已上场辩手当主持：与现任主持人互换席位，保持阵容人数与立场
+        const side = state.sides[id] || 'pro';
+        state.debaterIds.splice(idx, 1, oldHostId);
+        delete state.sides[id];
+        state.sides[oldHostId] = side;
+        swapped = true;
+      } else {
+        state.debaterIds.splice(idx, 1);
+        delete state.sides[id];
+      }
     }
+    state.hostId = id;
+    state.host = target;
     renderRoster();
+    renderHostSelect();
     renderRosterHint();
-    state.host = state.charById[id] || null;
     renderLineup(selectionPersonas(), state.host);
+    showToast(
+      swapped && oldHost
+        ? `${target.name} 成为主持人，${oldHost.name} 接替辩手席位`
+        : `${target.name} 成为主持人`
+    );
+  }
+
+  function onHostChange() {
+    const sel = $('hostSelect');
+    if (sel) setHost(sel.value);
+  }
+
+  function promoteHostToDebater() {
+    if (state.running) {
+      showToast('辩论进行中，结束后再改阵容');
+      return;
+    }
+    const oldHostId = state.hostId;
+    const oldHost = state.charById[oldHostId];
+    if (!oldHost) return;
+    let newHostId = '';
+
+    if (state.debaterIds.length < 4) {
+      const candidate = state.characters.find(
+        (c) => c.id !== oldHostId && !state.debaterIds.includes(c.id)
+      );
+      if (candidate) {
+        state.debaterIds.push(oldHostId);
+        const pro = state.debaterIds.filter(
+          (x) => x !== oldHostId && state.sides[x] === 'pro'
+        ).length;
+        const con = state.debaterIds.filter(
+          (x) => x !== oldHostId && state.sides[x] === 'con'
+        ).length;
+        state.sides[oldHostId] = pro <= con ? 'pro' : 'con';
+        newHostId = candidate.id;
+      }
+    }
+
+    if (!newHostId) {
+      const swapId = state.debaterIds[state.debaterIds.length - 1];
+      if (!swapId) {
+        showToast('没有可交换的辩手');
+        return;
+      }
+      const swapSide = state.sides[swapId] || 'pro';
+      state.debaterIds = state.debaterIds.filter((x) => x !== swapId);
+      delete state.sides[swapId];
+      if (!state.debaterIds.includes(oldHostId)) {
+        state.debaterIds.push(oldHostId);
+        state.sides[oldHostId] = swapSide;
+      }
+      newHostId = swapId;
+    }
+
+    state.hostId = newHostId;
+    state.host = state.charById[newHostId] || null;
+    renderRoster();
+    renderHostSelect();
+    renderRosterHint();
+    renderLineup(selectionPersonas(), state.host);
+    showToast(
+      `已把 ${oldHost.name} 换为辩手，${state.host ? state.host.name : ''} 成为新主持人`
+    );
   }
 
   // ---------------- 开放角色：生成 / 编辑 / 保存 ----------------

@@ -17,6 +17,7 @@
 - 🎯 **话题**：内置 5 个分类（生活 / 校园 / 脑洞 / 职场 / 科技）共 23 个话题，按类抽签或自定义输入
 - 🎲 **随机抽签**：一键随机阵容、随机主持、平衡正反方
 - 🎭 **角色阵容**：内置苏格拉底 / 庄子 / 鲁迅 / 爱因斯坦 + 主持江闻；每场可自选 2–4 位辩手与主持人（1v1 / 2v1 / 2v2），可手动调整正反方
+- 🎙 **主持人自由切换**：点角色卡右侧的 🎙 一键换主持；直接点当前主持人卡片，会自动把 TA 换为辩手并换一位新主持；指定已上场辩手为主持时会与现任主持互换席位，下拉框同样可用
 - 🎨 **国漫二次元界面**：明亮配色、粗描边、漫画气泡、Q 版 SVG 头像（本地绘制，离线可用）
 - 🤖 **AI 演绎标注**：角色基于公开资料由 AI 扮演，界面与导出均注明「非历史原话」
 - 🧑‍🎨 **开放角色工坊**：输入角色名，可选粘贴参考资料，AI 生成人设卡草稿；支持重新生成、来源备注、编辑确认后入库（已故历史 / 神话 / 虚构 / 已故名人，禁止在世真人）
@@ -230,7 +231,8 @@ $env:MOCK='1'
 │   ├── evaluate.py           # 批量评测与指标报告
 │   ├── smoke_test.py         # 端到端冒烟测试
 │   ├── ui_screenshot.mjs     # 无头浏览器截图 / UI 验收
-│   └── ui_character_test.mjs # 开放角色弹窗的 UI 验收
+│   ├── ui_character_test.mjs # 开放角色弹窗的 UI 验收
+│   └── ui_host_test.mjs      # 主持人切换的 UI 验收
 ├── tests/                # pytest 单元测试（characters / character_gen / evaluation / quality / security / storage / orchestrator）
 ├── docs/assets/          # README 截图
 ├── data/                 # 运行时 SQLite 数据库（已 .gitignore）
@@ -271,6 +273,9 @@ $env:MOCK='1'
 # 服务端冒烟测试（先启动服务）
 $env:SMOKE_BASE='http://127.0.0.1:8000'
 .\.venv\Scripts\python.exe scripts\smoke_test.py
+
+# 主持人切换 UI 验收（mock 服务；需本机 Edge）
+node scripts/ui_host_test.mjs http://127.0.0.1:8000/
 ```
 
 ## 📊 评测
