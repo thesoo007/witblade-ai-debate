@@ -2,20 +2,24 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import time
 from dataclasses import dataclass, field
 from typing import Optional
 
-from . import config, llm, mock
+from . import config, llm, mock, storage
 from .models import TurnOut, VerdictOut
 from .personas import make_personas  # noqa: F401  (导出给 main 用)
 from .prompts import SIDE_CN, STAGE_CN, build_judge_messages, build_turn_messages
+from .security import sanitize_heckle
 from .utils import (
     char_bigrams,
     extract_json_object,
     extract_string_field_prefix,
     jaccard,
 )
+
+logger = logging.getLogger(__name__)
 
 REPETITION_THRESHOLD = 0.72
 MAX_ATTEMPTS = 3
@@ -30,6 +34,7 @@ class DebateSession:
     topic: str
     rounds: int
     personas: list[dict]
+    created_at: float = field(default_factory=time.time)
     claims: list[dict] = field(default_factory=list)
     attacks: list[dict] = field(default_factory=list)
     transcript: list[dict] = field(default_factory=list)
@@ -55,6 +60,54 @@ class DebateSession:
                 queue.put_nowait(event)
             except Exception:
                 pass
+        if event.get("type") in {
+            "turn_done",
+            "verdict",
+            "done",
+            "error",
+            "vote_update",
+            "heckle_new",
+        }:
+            self._persist()
+
+    def _persist(self) -> None:
+        try:
+            storage.save_session(
+                session_id=self.session_id,
+                topic=self.topic,
+                rounds=self.rounds,
+                snapshot=self.snapshot(),
+                events=self.events,
+                created_at=self.created_at,
+            )
+        except Exception:
+            logger.exception("会话持久化失败")
+
+    @classmethod
+    def from_snapshot(
+        cls, snapshot: dict, events: list[dict] | None = None
+    ) -> "DebateSession":
+        """从持久化的快照重建会话（用于历史查看 / 回放）。"""
+        session = cls(
+            session_id=str(snapshot.get("session_id", "")),
+            topic=str(snapshot.get("topic", "")),
+            rounds=int(snapshot.get("rounds", 2)),
+            personas=list(snapshot.get("personas") or []),
+            created_at=float(snapshot.get("created_at", time.time())),
+        )
+        session.claims = list(snapshot.get("claims") or [])
+        session.attacks = list(snapshot.get("attacks") or [])
+        session.transcript = list(snapshot.get("transcript") or [])
+        session.votes = dict(
+            snapshot.get("votes") or {"pro": 0, "con": 0, "laugh": 0}
+        )
+        session.heckles = list(snapshot.get("heckles") or [])
+        session.verdict = snapshot.get("verdict")
+        session.stage = str(snapshot.get("stage", "done"))
+        session.done = bool(snapshot.get("done", True))
+        session.events = list(events or [])
+        session.started = True
+        return session
 
     def ensure_started(self) -> None:
         if self.task is None:
@@ -90,9 +143,7 @@ class DebateSession:
         return dict(self.votes)
 
     def add_heckle(self, text: str) -> None:
-        text = (text or "").strip()[:80]
-        if not text:
-            raise ValueError("插话内容不能为空")
+        text = sanitize_heckle(text)
         self.heckles.append(text)
         self.emit({"type": "heckle_new", "text": text})
 
@@ -102,6 +153,7 @@ class DebateSession:
             "session_id": self.session_id,
             "topic": self.topic,
             "rounds": self.rounds,
+            "created_at": self.created_at,
             "stage": self.stage,
             "done": self.done,
             "personas": self.personas,
@@ -444,6 +496,24 @@ class DebateSession:
                 lines.append("")
                 lines.append(f"（回应 {turn['rebuttal_to']}）")
             lines.append("")
+        if self.attacks:
+            lines += ["## 论点反驳关系", "", "```mermaid", "graph LR"]
+            names = {p["id"]: p["name"] for p in self.personas}
+            for claim in self.claims:
+                text = (
+                    claim["text"]
+                    .replace('"', "'")
+                    .replace("[", "(")
+                    .replace("]", ")")
+                    .replace("\n", " ")
+                )
+                label = f"{claim['id']} {names.get(claim['speaker'], claim['speaker'])}：{text[:18]}"
+                lines.append(f'  {claim["id"]}["{label}"]')
+            for attack in self.attacks:
+                lines.append(
+                    f'  {attack["source_claim"]} --> {attack["target_claim"]}'
+                )
+            lines += ["```", ""]
         if self.verdict:
             lines += ["## 主持人点评", ""]
             names = {p["id"]: p["name"] for p in self.personas}
@@ -473,4 +543,5 @@ def create_session(topic: str, rounds: int) -> DebateSession:
         personas=make_personas(),
     )
     SESSIONS[session_id] = session
+    session._persist()
     return session

@@ -1,7 +1,9 @@
 """FastAPI 入口：会话、SSE 流式、投票/插话、导出、静态前端。"""
 from __future__ import annotations
 
+import asyncio
 import json
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException
@@ -10,14 +12,29 @@ from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import config
-from .orchestrator import SESSIONS, create_session
+from . import config, storage
+from .orchestrator import DebateSession, SESSIONS, create_session
 from .personas import TOPICS, random_topic
+from .security import sanitize_topic
 
 ROOT = Path(__file__).resolve().parent.parent
 WEB = ROOT / "web"
 
-app = FastAPI(title="辞锋 Witblade")
+SSE_HEADERS = {
+    "Cache-Control": "no-cache",
+    "X-Accel-Buffering": "no",
+    "Connection": "keep-alive",
+}
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    storage.init_db()
+    storage.cleanup(max_age_days=30, max_sessions=200)
+    yield
+
+
+app = FastAPI(title="辞锋 Witblade", lifespan=lifespan)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
@@ -60,7 +77,12 @@ async def new_session(body: CreateIn):
         config.ensure_key()
     except RuntimeError as exc:
         raise HTTPException(status_code=500, detail=str(exc)) from exc
-    topic = (body.topic or "").strip() or random_topic()
+    raw_topic = (body.topic or "").strip()
+    try:
+        topic = sanitize_topic(raw_topic) if raw_topic else ""
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    topic = topic or random_topic()
     rounds = body.rounds or config.DEFAULT_ROUNDS
     rounds = max(1, min(5, int(rounds)))
     session = create_session(topic, rounds)
@@ -73,16 +95,47 @@ async def new_session(body: CreateIn):
     }
 
 
+@app.get("/api/sessions")
+async def list_sessions(limit: int = 20):
+    limit = max(1, min(100, int(limit)))
+    return {"sessions": storage.list_sessions(limit=limit)}
+
+
 def _session(sid: str):
     session = SESSIONS.get(sid)
-    if session is None:
+    if session is not None:
+        return session
+    stored = storage.load_session(sid)
+    if stored is None:
         raise HTTPException(status_code=404, detail="session not found")
+    session = DebateSession.from_snapshot(stored["snapshot"], stored["events"])
+    SESSIONS[sid] = session
     return session
 
 
 @app.get("/api/session/{sid}/stream")
-async def stream(sid: str):
+async def stream(sid: str, replay: bool = False):
     session = _session(sid)
+
+    if replay:
+        events = list(session.events)
+
+        async def replay_gen():
+            for event in events:
+                kind = event.get("type")
+                if kind in ("turn_token", "turn_start"):
+                    await asyncio.sleep(0.012)
+                elif kind == "turn_done":
+                    await asyncio.sleep(0.15)
+                elif kind in ("stage", "verdict"):
+                    await asyncio.sleep(0.35)
+                yield f"data: {json.dumps(event, ensure_ascii=False)}\n\n"
+
+        return StreamingResponse(
+            replay_gen(),
+            media_type="text/event-stream",
+            headers=SSE_HEADERS,
+        )
 
     async def gen():
         async for event in session.subscribe():
@@ -91,11 +144,7 @@ async def stream(sid: str):
     return StreamingResponse(
         gen(),
         media_type="text/event-stream",
-        headers={
-            "Cache-Control": "no-cache",
-            "X-Accel-Buffering": "no",
-            "Connection": "keep-alive",
-        },
+        headers=SSE_HEADERS,
     )
 
 

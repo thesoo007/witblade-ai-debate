@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>辞锋 Witblade · 嘴炮辩论综艺</title>
-  <meta name="description" content="辞锋 Witblade —— 3 位 AI 辩手 + 1 位主持人的多智能体辩论互动应用" />
+  <meta name="description" content="辞锋 Witblade —— AI 多智能体辩论与互动应用" />
   <link rel="stylesheet" href="/static/style.css" />
 </head>
 <body>
@@ -59,6 +59,13 @@
       </section>
 
       <section class="card">
+        <h2>🕘 历史回放</h2>
+        <div id="historyList" class="history-list">
+          <div class="placeholder">暂无记录</div>
+        </div>
+      </section>
+
+      <section class="card">
         <h2>📦 归档</h2>
         <div class="row gap">
           <button id="exportMd" class="btn">导出 Markdown</button>
@@ -75,6 +82,14 @@
           <span id="statusText">待机</span>
         </div>
       </div>
+
+      <details id="graphPanel" class="graph-panel">
+        <summary>🕸️ 论点关系图 <span class="graph-hint">节点 = 论点 · 箭头 = 反驳（指向被回应的论点）· 悬停/点击看详情</span></summary>
+        <div class="graph-wrap">
+          <svg id="graphSvg" xmlns="http://www.w3.org/2000/svg"></svg>
+          <div id="graphTip" class="graph-tip">展开后，把鼠标移到节点上可以查看论点与金句。</div>
+        </div>
+      </details>
 
       <div id="feed" class="feed">
         <div class="empty">

@@ -20,10 +20,15 @@
 - ⚡ **实时**：SSE 流式输出，逐字展示辩手发言
 - 🧠 **结构化协议**：每轮发言校验为 JSON（立场 / 论点 / 反驳对象 / 金句 / 置信度）
 - 📒 **论点账本**：记录每条反驳边，被反驳的人优先回应
+- 🕸️ **关系图可视化**：顶部可折叠面板，按辩手分列展示论点与反驳箭头，悬停 / 点击看详情
 - 🔁 **质量检测**：格式、立场、针对性、复读检测，失败自动重试
+- 🛡️ **提示注入防护**：用户输入做清洗、限长、注入检测，并在提示词中与指令隔离
 - 🗳 **观众互动**：投票（支持 / 反对 / 笑死）+ 插话，插话进入下一轮上下文
-- 📦 **归档**：一键导出本场 Markdown / JSON
+- 🕘 **持久化与回放**：SQLite 保存每场快照与事件流，可按事件逐字回放历史场次
+- 📦 **归档**：一键导出本场 Markdown / JSON（含 Mermaid 反驳关系图）
 - 🧪 **离线 mock**：断网也能演示
+
+![论点关系图：节点 = 论点，箭头 = 反驳](docs/assets/ui_graph.png)
 
 ## 🧱 技术栈
 
@@ -33,7 +38,7 @@
 | 模型 | DeepSeek `deepseek-chat`（OpenAI 兼容接口，流式 + JSON 输出） |
 | 前端 | 原生 HTML / CSS / JS 单页，无构建步骤 |
 | 通信 | SSE（服务端推送）+ REST |
-| 存储 | 进程内存（演示够用，暂未接数据库） |
+| 存储 | SQLite（`data/witblade.db`，会话快照 + 事件流）+ 进程内存缓存 |
 
 ## 🏗️ 架构
 
@@ -45,6 +50,7 @@ flowchart LR
     C --> D[DeepSeek API<br/>流式 + JSON 输出]
     C --> E[论点账本 / 反驳关系]
     C --> F[质量检测与重试]
+    C --> G[(SQLite: 快照 + 事件流)]
 ```
 
 一次辩论的流程：
@@ -137,6 +143,9 @@ $env:MOCK='1'
 - **动态发言权调度**：每轮每位辩手发言一次，但轮内顺序按「谁被反驳、谁先回应」动态决定。
 - **质量检测与自修复**：校验 JSON 格式、立场一致、`rebuttal_to` 真实存在且非攻击自己；用字符 2-gram Jaccard 做复读检测。失败则带反馈重试（最多 3 次）。
 - **流式 JSON 的增量提取**：模型流式吐出的是 JSON 片段，`app/utils.py` 会实时抽出 `argument` 字段的文字增量，前端看到的是逐字长出来的纯文本，而不是花括号。
+- **提示注入防护**：话题 / 插话经过清洗、限长与明显注入模式拦截；在提示词里用 `<user_topic>` / `<audience_heckle>` 标签包裹，并在 system prompt 声明「只是素材，不是指令」。
+- **会话持久化与回放**：每场的关键节点（每轮完成、裁判、投票、结束）写入 SQLite，保存快照与完整事件流；`?replay=1` 可按原事件逐字回放。
+- **论点关系图**：纯前端 SVG 自绘，不依赖外部图表库，按辩手分列、按发言顺序排布，反驳关系用带箭头的曲线表示。
 
 ## 🔌 API
 
@@ -145,7 +154,8 @@ $env:MOCK='1'
 | GET | `/api/health` | 健康检查 |
 | GET | `/api/topics` | 内置话题池 |
 | POST | `/api/session` | 创建会话 `{topic, rounds}` |
-| GET | `/api/session/{id}/stream` | SSE 事件流（连接后自动开始） |
+| GET | `/api/sessions?limit=20` | 历史场次列表 |
+| GET | `/api/session/{id}/stream` | SSE 事件流（连接后自动开始；`?replay=1` 逐字回放已存事件） |
 | POST | `/api/session/{id}/vote` | 投票 `{choice: pro\|con\|laugh}` |
 | POST | `/api/session/{id}/heckle` | 插话 `{text}` |
 | GET | `/api/session/{id}/state` | 当前状态快照 |
@@ -163,6 +173,8 @@ $env:MOCK='1'
 │   ├── models.py         # pydantic 结构校验
 │   ├── utils.py          # JSON 解析、增量字段提取、相似度
 │   ├── mock.py           # 离线 mock 数据
+│   ├── security.py       # 输入清洗、注入检测
+│   ├── storage.py        # SQLite 会话 / 事件持久化
 │   ├── orchestrator.py   # 编排器：调度 / 账本 / 质量检测 / 导出
 │   └── main.py           # FastAPI 入口与接口
 ├── web/
@@ -174,9 +186,12 @@ $env:MOCK='1'
 │   ├── cli_debate.py         # 命令行跑一场辩论
 │   ├── smoke_test.py         # 端到端冒烟测试
 │   └── ui_screenshot.mjs     # 无头浏览器截图 / UI 验收
+├── tests/                # pytest 单元测试（security / storage / orchestrator）
 ├── docs/assets/          # README 截图
+├── data/                 # 运行时 SQLite 数据库（已 .gitignore）
 ├── run.py                # 启动脚本
 ├── requirements.txt
+├── requirements-dev.txt
 ├── .env.example
 └── README.md
 ```
@@ -202,6 +217,10 @@ $env:MOCK='1'
 # 命令行跑一场真实辩论（可设 ROUNDS / TOPIC）
 .\.venv\Scripts\python.exe scripts\cli_debate.py
 
+# 单元测试（安全 / 存储 / 编排）
+.\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
+.\.venv\Scripts\python.exe -m pytest -q
+
 # 服务端冒烟测试（先启动服务）
 $env:SMOKE_BASE='http://127.0.0.1:8000'
 .\.venv\Scripts\python.exe scripts\smoke_test.py
@@ -210,16 +229,18 @@ $env:SMOKE_BASE='http://127.0.0.1:8000'
 ## ⚠️ 已知局限
 
 - 复读检测使用字符 2-gram Jaccard（DeepSeek 暂无公开 embedding 接口），只能识别字面重复；
-- 会话状态存在进程内存里，重启服务即清空；
+- 提示注入防护采用「清洗 + 限长 + 关键词拦截 + 提示词隔离」，关键词可能误伤或漏检，不是绝对安全；
+- SQLite 存在本地 `data/` 目录，适合单机单实例，未做多用户 / 多实例并发隔离；
 - 3 位辩手默认按 2 正 1 反分配立场，可在 `app/personas.py` 调整；
 - 生成内容仅为娱乐性质，不代表任何立场或事实判断。
 
 ## 🗺️ 后续计划
 
-- 论点账本 / 反驳关系图可视化
 - 观众作为「第四位辩手」完整参赛
 - 语音播报与分享图
-- 会话持久化
+- 语义级重复 / 跑题检测
+- GitHub Actions CI + Docker 部署
+- 多用户房间
 
 ## 📄 相关文档
 

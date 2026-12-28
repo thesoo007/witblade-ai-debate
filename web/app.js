@@ -20,6 +20,9 @@
     done: false,
     abort: null,
     currentBubble: null,
+    personaLanes: [],
+    turns: [],
+    replaying: false,
     votes: { pro: 0, con: 0, laugh: 0 },
   };
 
@@ -81,10 +84,13 @@
   function renderPersonas(personas) {
     const box = $('personas');
     if (!personas || !personas.length) {
+      state.personaLanes = [];
       box.innerHTML = '<div class="placeholder">开局后揭晓</div>';
+      renderGraph();
       return;
     }
     state.personasById = {};
+    state.personaLanes = personas.slice();
     box.innerHTML = personas.map((p) => {
       state.personasById[p.id] = p;
       const initial = (p.name || '?').slice(0, 2);
@@ -96,11 +102,188 @@
         </div>
       </div>`;
     }).join('');
+    renderGraph();
   }
 
   function resetFeed() {
     $('feed').innerHTML = '';
     state.currentBubble = null;
+    state.turns = [];
+    renderGraph();
+  }
+
+  // ---------------- 论点关系图（纯 SVG 自绘） ----------------
+  function truncateText(text, n) {
+    const s = String(text || '');
+    return s.length > n ? s.slice(0, n) + '…' : s;
+  }
+
+  function resetGraphHighlight() {
+    const svg = $('graphSvg');
+    const tip = $('graphTip');
+    if (!svg) return;
+    svg.querySelectorAll('.g-node').forEach((n) => n.classList.remove('active'));
+    svg.querySelectorAll('.g-edge').forEach((e) => {
+      e.classList.remove('active');
+      e.setAttribute('opacity', '0.55');
+    });
+    if (tip) tip.textContent = '把鼠标移到节点/箭头上可以查看论点与金句。';
+  }
+
+  function focusNode(claimId, byId) {
+    const svg = $('graphSvg');
+    const tip = $('graphTip');
+    const t = byId[claimId];
+    if (!svg || !t) return;
+    svg.querySelectorAll('.g-node').forEach((n) => {
+      n.classList.toggle('active', n.getAttribute('data-claim') === claimId);
+    });
+    svg.querySelectorAll('.g-edge').forEach((e) => {
+      const related =
+        e.getAttribute('data-from') === claimId || e.getAttribute('data-to') === claimId;
+      e.classList.toggle('active', related);
+      e.setAttribute('opacity', related ? '1' : '0.18');
+    });
+    const stage = STAGE_CN[t.stage] || t.stage || '';
+    const one = t.one_liner ? `｜金句：${t.one_liner}` : '';
+    if (tip) {
+      tip.textContent = `[${stage}] ${t.speaker_name}（${SIDE_CN[t.side] || t.side}）｜论点：${t.claim}${one}`;
+    }
+  }
+
+  function highlightPair(from, to) {
+    const svg = $('graphSvg');
+    if (!svg) return;
+    svg.querySelectorAll('.g-node').forEach((n) => {
+      const cid = n.getAttribute('data-claim');
+      n.classList.toggle('active', cid === from || cid === to);
+    });
+    svg.querySelectorAll('.g-edge').forEach((e) => {
+      const related =
+        e.getAttribute('data-from') === from && e.getAttribute('data-to') === to;
+      e.classList.toggle('active', related);
+      e.setAttribute('opacity', related ? '1' : '0.18');
+    });
+  }
+
+  function renderGraph() {
+    const svg = $('graphSvg');
+    const tip = $('graphTip');
+    if (!svg) return;
+    const turns = state.turns || [];
+    const lanes =
+      state.personaLanes && state.personaLanes.length
+        ? state.personaLanes
+        : Object.values(state.personasById);
+    if (!turns.length || !lanes.length) {
+      svg.innerHTML = '';
+      svg.removeAttribute('viewBox');
+      svg.removeAttribute('width');
+      svg.removeAttribute('height');
+      svg.style.width = '';
+      svg.style.maxWidth = '';
+      svg.style.height = '';
+      if (tip) tip.textContent = '展开后，把鼠标移到节点上可以查看论点与金句。';
+      return;
+    }
+
+    const laneTurns = {};
+    lanes.forEach((p) => { laneTurns[p.id] = []; });
+    turns.forEach((t) => {
+      if (!laneTurns[t.speaker]) laneTurns[t.speaker] = [];
+      laneTurns[t.speaker].push(t);
+    });
+
+    const maxRows = Math.max(1, ...Object.values(laneTurns).map((a) => a.length));
+    const colW = 240;
+    const padX = 30;
+    const padY = 16;
+    const rowH = 56;
+    const nodeW = 190;
+    const nodeH = 34;
+    const width = padX * 2 + lanes.length * colW;
+    const height = padY * 2 + (maxRows - 1) * rowH + nodeH + 14;
+
+    svg.setAttribute('viewBox', `0 0 ${width} ${height}`);
+    svg.setAttribute('width', width);
+    svg.setAttribute('height', height);
+    svg.style.width = width + 'px';
+    svg.style.maxWidth = '100%';
+    svg.style.height = 'auto';
+
+    const pos = {};
+    lanes.forEach((p, li) => {
+      const cx = padX + li * colW + colW / 2;
+      (laneTurns[p.id] || []).forEach((t, ri) => {
+        pos[t.claim_id] = { x: cx, y: padY + ri * rowH + nodeH / 2, turn: t };
+      });
+    });
+
+    let html = `<defs>
+      <marker id="gArrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M 0 0 L 10 5 L 0 10 z" fill="#b7aaff"></path>
+      </marker>
+    </defs>`;
+
+    lanes.forEach((p, li) => {
+      const cx = padX + li * colW + colW / 2;
+      html += `<text x="${cx}" y="12" text-anchor="middle" fill="#a9a9c4" font-size="12" font-weight="700">${esc(p.name || p.id)}</text>`;
+    });
+
+    turns.forEach((t) => {
+      const target = t.rebuttal_to ? pos[t.rebuttal_to] : null;
+      const src = pos[t.claim_id];
+      if (!target || !src) return;
+      const color = t.color || '#9a8cff';
+      let sy;
+      let ty;
+      if (target.y >= src.y) {
+        sy = src.y + nodeH / 2;
+        ty = target.y - nodeH / 2;
+      } else {
+        sy = src.y - nodeH / 2;
+        ty = target.y + nodeH / 2;
+      }
+      const sx = src.x;
+      const tx = target.x;
+      let d;
+      if (Math.abs(sx - tx) < 1) {
+        const bulge = 46;
+        d = `M ${sx} ${sy} C ${sx + bulge} ${sy}, ${tx + bulge} ${ty}, ${tx} ${ty}`;
+      } else {
+        const midY = (sy + ty) / 2;
+        d = `M ${sx} ${sy} C ${sx} ${midY}, ${tx} ${midY}, ${tx} ${ty}`;
+      }
+      html += `<path class="g-edge" data-from="${esc(t.claim_id)}" data-to="${esc(t.rebuttal_to)}" d="${d}" fill="none" stroke="${esc(color)}" stroke-width="2" opacity="0.55" marker-end="url(#gArrow)"></path>`;
+    });
+
+    turns.forEach((t) => {
+      const p = pos[t.claim_id];
+      if (!p) return;
+      const color = t.color || '#9a8cff';
+      const label = `${t.claim_id} · ${truncateText(t.claim, 9)}`;
+      html += `<g class="g-node" data-claim="${esc(t.claim_id)}">
+        <rect x="${p.x - nodeW / 2}" y="${p.y - nodeH / 2}" rx="10" width="${nodeW}" height="${nodeH}" fill="#161428" stroke="${esc(color)}" stroke-width="1.5"></rect>
+        <circle cx="${p.x - nodeW / 2 + 14}" cy="${p.y}" r="4" fill="${esc(color)}"></circle>
+        <text x="${p.x - nodeW / 2 + 26}" y="${p.y + 4}" fill="#e6e6f5" font-size="11">${esc(label)}</text>
+      </g>`;
+    });
+    svg.innerHTML = html;
+
+    const byId = {};
+    turns.forEach((t) => { byId[t.claim_id] = t; });
+    svg.querySelectorAll('.g-node').forEach((node) => {
+      const cid = node.getAttribute('data-claim');
+      node.addEventListener('mouseenter', () => focusNode(cid, byId));
+      node.addEventListener('click', () => focusNode(cid, byId));
+    });
+    svg.querySelectorAll('.g-edge').forEach((edge) => {
+      edge.addEventListener('mouseenter', () => {
+        highlightPair(edge.getAttribute('data-from'), edge.getAttribute('data-to'));
+      });
+    });
+    svg.onmouseleave = resetGraphHighlight;
+    if (tip) tip.textContent = '把鼠标移到节点/箭头上可以查看论点与金句。';
   }
 
   function addBubble({ name, side, color, stage }) {
@@ -244,6 +427,8 @@
           b.metaEl.textContent = parts.join(' · ');
           state.currentBubble = null;
         }
+        state.turns.push(t);
+        renderGraph();
         scrollFeed();
         break;
       }
@@ -271,8 +456,14 @@
 
       case 'done':
         state.done = true;
-        $('stageLabel').textContent = '本局结束';
-        setStatus('已结束', 'done');
+        if (state.replaying) {
+          $('stageLabel').textContent = '回放结束';
+          setStatus('回放结束', 'done');
+        } else {
+          $('stageLabel').textContent = '本局结束';
+          setStatus('已结束', 'done');
+        }
+        loadHistory();
         break;
 
       default:
@@ -280,10 +471,13 @@
     }
   }
 
-  async function streamDebate(sid) {
+  async function streamDebate(sid, replay = false) {
     state.abort = new AbortController();
     try {
-      const resp = await fetch(`/api/session/${sid}/stream`, {
+      const url = replay
+        ? `/api/session/${sid}/stream?replay=1`
+        : `/api/session/${sid}/stream`;
+      const resp = await fetch(url, {
         headers: { Accept: 'text/event-stream' },
         signal: state.abort.signal,
       });
@@ -351,6 +545,7 @@
       }
       state.sessionId = data.session_id;
       state.done = false;
+      state.replaying = false;
       state.running = true;
       state.personasById = {};
       resetFeed();
@@ -374,6 +569,10 @@
   async function castVote(choice) {
     if (!state.sessionId) {
       showToast('先开始一局辩论再投票');
+      return;
+    }
+    if (state.replaying) {
+      showToast('回放模式不能投票');
       return;
     }
     try {
@@ -401,6 +600,10 @@
       showToast('先开始一局辩论再插话');
       return;
     }
+    if (state.replaying) {
+      showToast('回放模式不能插话');
+      return;
+    }
     try {
       const resp = await fetch(`/api/session/${state.sessionId}/heckle`, {
         method: 'POST',
@@ -408,12 +611,80 @@
         body: JSON.stringify({ text }),
       });
       if (!resp.ok) {
-        showToast('插话失败');
+        const data = await resp.json().catch(() => ({}));
+        showToast('插话失败：' + (data.detail || resp.status));
         return;
       }
       input.value = '';
     } catch (err) {
       showToast('插话失败：' + err.message);
+    }
+  }
+
+  async function loadHistory() {
+    const box = $('historyList');
+    if (!box) return;
+    try {
+      const resp = await fetch('/api/sessions?limit=8');
+      const data = await resp.json();
+      const sessions = data.sessions || [];
+      if (!sessions.length) {
+        box.innerHTML = '<div class="placeholder">暂无记录</div>';
+        return;
+      }
+      box.innerHTML = sessions.map((s) => {
+        const time = s.created_at
+          ? new Date(s.created_at * 1000).toLocaleString()
+          : '';
+        const best = s.best_debater ? ` · 最佳：${esc(s.best_debater)}` : '';
+        const done = s.done ? '' : ' · 进行中';
+        return `<button class="history-item" data-sid="${esc(s.session_id)}">
+          <span class="h-topic">${esc(s.topic)}</span>
+          <span class="h-meta">${esc(time)}${done}${best}</span>
+        </button>`;
+      }).join('');
+      box.querySelectorAll('.history-item').forEach((btn) => {
+        btn.addEventListener('click', () => replaySession(btn.dataset.sid));
+      });
+    } catch (err) {
+      box.innerHTML = '<div class="placeholder">历史加载失败</div>';
+    }
+  }
+
+  async function replaySession(sid) {
+    if (state.running) {
+      showToast('正在辩论或回放中，稍等再切换');
+      return;
+    }
+    try {
+      const resp = await fetch(`/api/session/${sid}/state`);
+      if (!resp.ok) {
+        showToast('该历史场次不存在');
+        return;
+      }
+      const snap = await resp.json();
+      state.sessionId = sid;
+      state.done = false;
+      state.replaying = true;
+      state.running = true;
+      state.personasById = {};
+      state.turns = [];
+      $('startBtn').disabled = true;
+      resetFeed();
+      renderPersonas(snap.personas || []);
+      if (snap.topic) $('topicInput').value = snap.topic;
+      updateVotes(snap.votes || { pro: 0, con: 0, laugh: 0 });
+      $('modeBadge').classList.remove('hidden');
+      $('modeBadge').textContent = '历史回放';
+      $('newBtn').classList.remove('hidden');
+      setStatus('回放中…', 'live');
+      $('stageLabel').textContent = '历史回放';
+      await streamDebate(sid, true);
+    } catch (err) {
+      showToast('回放失败：' + err.message);
+    } finally {
+      state.running = false;
+      $('startBtn').disabled = false;
     }
   }
 
@@ -450,6 +721,7 @@
 
   function init() {
     loadTopics();
+    loadHistory();
     $('drawBtn').addEventListener('click', drawTopic);
     $('startBtn').addEventListener('click', startDebate);
     $('heckleBtn').addEventListener('click', sendHeckle);
@@ -468,6 +740,7 @@
       if (state.running) return;
       state.sessionId = null;
       state.done = false;
+      state.replaying = false;
       state.currentBubble = null;
       resetFeed();
       renderPersonas([]);

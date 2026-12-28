@@ -4,6 +4,7 @@ import fs from 'node:fs';
 const URL = process.argv[2] || 'http://127.0.0.1:8125/';
 const OUT = process.argv[3] || 'exports/ui_debate.png';
 const WAIT = parseInt(process.argv[4] || '15000', 10);
+const OPEN_GRAPH = process.argv[5] === 'open';
 const EDGE =
   'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe';
 const PORT = 9333;
@@ -93,10 +94,20 @@ const evalRes = await send('Runtime.evaluate', {
 console.log('start clicked:', JSON.stringify(evalRes.result?.value));
 
 await sleep(WAIT);
+if (OPEN_GRAPH) {
+  await send('Runtime.evaluate', {
+    expression: `(() => { const d = document.getElementById('graphPanel'); if (d) d.open = true; return !!d; })()`,
+    returnByValue: true,
+  });
+  await sleep(600);
+}
 const stateRes = await send('Runtime.evaluate', {
   expression: `(() => ({
     bubbles: document.querySelectorAll('.bubble').length,
     verdict: !!document.querySelector('.verdict-card'),
+    graphNodes: document.querySelectorAll('.g-node').length,
+    graphEdges: document.querySelectorAll('.g-edge').length,
+    historyItems: document.querySelectorAll('.history-item').length,
     stage: document.getElementById('stageLabel')?.textContent,
     status: document.getElementById('statusText')?.textContent,
     feedText: document.getElementById('feed')?.innerText?.slice(0, 200)

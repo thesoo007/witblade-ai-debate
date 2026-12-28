@@ -37,6 +37,8 @@ _read/
 exports/
 recordings/
 acl-repair/
+data/
+*.db
 
 # ---- 课程原始资料（仅本地保留，不进入公开仓库）----
 /3_课程设计任务书_修订版.doc
