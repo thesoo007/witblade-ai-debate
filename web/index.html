@@ -44,7 +44,10 @@
       </section>
 
       <section class="card">
-        <h2>🎭 阵容选择</h2>
+        <div class="card-head">
+          <h2>🎭 阵容选择</h2>
+          <button id="addCharBtn" class="btn mini" type="button">＋ 添加角色</button>
+        </div>
         <div id="roster" class="roster">
           <div class="placeholder">角色加载中…</div>
         </div>
@@ -113,6 +116,125 @@
       </div>
     </section>
   </main>
+
+  <div id="charModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="charModalTitle">
+    <div class="modal-card">
+      <div class="modal-head">
+        <div id="charModalTitle" class="modal-title">➕ 添加角色</div>
+        <button id="charCloseBtn" class="btn mini ghost" type="button">✕</button>
+      </div>
+
+      <div id="charStep1" class="modal-body">
+        <p class="modal-note">输入一个角色名（已故历史人物、神话人物、公有领域虚构角色或已故名人）。AI 会生成一份人设卡草稿，你确认或修改后再保存。仍在世的真人不会被支持。</p>
+        <label class="field-label" for="charNameInput">角色名</label>
+        <input id="charNameInput" class="input" maxlength="40" placeholder="例如：李白 / 孙悟空 / 拿破仑" />
+        <label class="field-label" for="charNotesInput">补充信息（可选）</label>
+        <input id="charNotesInput" class="input" maxlength="200" placeholder="例如：突出他的浪漫与酒量" />
+        <div id="charGenError" class="form-error hidden"></div>
+        <button id="charGenBtn" class="btn primary big" type="button">✨ 生成人设卡</button>
+      </div>
+
+      <div id="charStep2" class="modal-body hidden">
+        <p class="modal-note" id="charDraftReason">以下为 AI 生成的人设草稿，请确认或修改后保存。</p>
+        <div class="draft-grid">
+          <div class="draft-avatar-box">
+            <div id="charAvatarPreview" class="draft-avatar"></div>
+            <div class="draft-avatar-caption">Q 版头像预览</div>
+          </div>
+          <div class="draft-fields">
+            <label class="field-label" for="dName">角色名</label>
+            <input id="dName" class="input" maxlength="40" />
+            <div class="field-two">
+              <div>
+                <label class="field-label" for="dNickname">外号</label>
+                <input id="dNickname" class="input" maxlength="20" />
+              </div>
+              <div>
+                <label class="field-label" for="dEra">时代 / 来源</label>
+                <input id="dEra" class="input" maxlength="40" />
+              </div>
+            </div>
+            <label class="field-label" for="dTitle">称号 / 身份</label>
+            <input id="dTitle" class="input" maxlength="40" />
+            <label class="field-label" for="dTagline">一句话记忆点</label>
+            <input id="dTagline" class="input" maxlength="80" />
+            <label class="field-label" for="dStyle">辩论风格</label>
+            <input id="dStyle" class="input" maxlength="30" />
+            <label class="field-label" for="dCatchphrase">口头禅</label>
+            <input id="dCatchphrase" class="input" maxlength="80" />
+            <label class="field-label" for="dTraits">性格与说话方式</label>
+            <textarea id="dTraits" class="input textarea" rows="2" maxlength="400"></textarea>
+            <label class="field-label" for="dCoreIdeas">思想 / 经历要点</label>
+            <textarea id="dCoreIdeas" class="input textarea" rows="2" maxlength="400"></textarea>
+            <label class="field-label" for="dTendency">辩论倾向</label>
+            <textarea id="dTendency" class="input textarea" rows="2" maxlength="300"></textarea>
+            <label class="field-label" for="dWeakness">弱点（可被吐槽）</label>
+            <input id="dWeakness" class="input" maxlength="160" />
+            <div class="field-two">
+              <div>
+                <label class="field-label" for="dColor">主题色</label>
+                <input id="dColor" class="input color-input" type="color" />
+              </div>
+              <div>
+                <label class="field-label" for="dOutfit">服装色</label>
+                <input id="dOutfit" class="input color-input" type="color" />
+              </div>
+            </div>
+            <div class="field-three">
+              <div>
+                <label class="field-label" for="dHair">发型</label>
+                <select id="dHair" class="select">
+                  <option value="curly">卷发</option>
+                  <option value="bun">发髻</option>
+                  <option value="short">短发</option>
+                  <option value="wild">爆炸头</option>
+                </select>
+              </div>
+              <div>
+                <label class="field-label" for="dAccessory">标志物</label>
+                <select id="dAccessory" class="select">
+                  <option value="question">问号</option>
+                  <option value="butterfly">蝴蝶</option>
+                  <option value="book">书</option>
+                  <option value="formula">公式</option>
+                  <option value="mic">话筒</option>
+                  <option value="none">无</option>
+                </select>
+              </div>
+              <div>
+                <label class="field-label" for="dExpression">表情</label>
+                <select id="dExpression" class="select">
+                  <option value="smile">微笑</option>
+                  <option value="smirk">坏笑</option>
+                  <option value="calm">淡定</option>
+                  <option value="serious">严肃</option>
+                  <option value="grin">大笑</option>
+                </select>
+              </div>
+            </div>
+            <div class="field-three">
+              <div>
+                <label class="field-label" for="dBeard">胡须</label>
+                <select id="dBeard" class="select">
+                  <option value="none">无</option>
+                  <option value="goatee">山羊胡</option>
+                  <option value="full">大胡子</option>
+                </select>
+              </div>
+              <label class="check-line"><input id="dMustache" type="checkbox" /> 八字胡</label>
+              <label class="check-line"><input id="dGlasses" type="checkbox" /> 眼镜</label>
+            </div>
+          </div>
+        </div>
+        <label class="confirm-line"><input id="charConfirm" type="checkbox" /> 我确认该角色已故、属于公有领域虚构角色或已故名人，且不是仍在世的真人；并了解这是我定制的 AI 演绎人设。</label>
+        <div id="charSaveError" class="form-error hidden"></div>
+        <div class="row gap">
+          <button id="charBackBtn" class="btn" type="button">← 重新生成</button>
+          <button id="charSaveBtn" class="btn primary" type="button">💾 保存并加入角色库</button>
+        </div>
+      </div>
+    </div>
+  </div>
 
   <div id="toast" class="toast hidden"></div>
 

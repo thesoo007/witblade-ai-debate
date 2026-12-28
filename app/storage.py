@@ -47,6 +47,17 @@ def init_db() -> None:
                 "CREATE INDEX IF NOT EXISTS idx_sessions_updated "
                 "ON sessions(updated_at DESC)"
             )
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS characters (
+                    id TEXT PRIMARY KEY,
+                    name TEXT NOT NULL,
+                    data_json TEXT NOT NULL,
+                    created_at REAL NOT NULL,
+                    updated_at REAL NOT NULL
+                )
+                """
+            )
             conn.commit()
         finally:
             conn.close()
@@ -170,3 +181,76 @@ def cleanup(max_age_days: int = 30, max_sessions: int = 200) -> int:
         finally:
             conn.close()
     return deleted
+
+
+# ------------------------------------------------------------------ 自定义角色
+def save_character(data: dict) -> str:
+    _ensure_db()
+    cid = str(data.get("id") or "")
+    if not cid:
+        raise ValueError("角色缺少 id")
+    now = time.time()
+    with _lock:
+        conn = _connect()
+        try:
+            conn.execute(
+                """
+                INSERT INTO characters (id, name, data_json, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?)
+                ON CONFLICT(id) DO UPDATE SET
+                    name=excluded.name,
+                    data_json=excluded.data_json,
+                    updated_at=excluded.updated_at
+                """,
+                (
+                    cid,
+                    str(data.get("name") or ""),
+                    json.dumps(data, ensure_ascii=False),
+                    now,
+                    now,
+                ),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+    return cid
+
+
+def load_character(cid: str) -> dict | None:
+    _ensure_db()
+    with _lock:
+        conn = _connect()
+        try:
+            row = conn.execute(
+                "SELECT data_json FROM characters WHERE id=?", (cid,)
+            ).fetchone()
+        finally:
+            conn.close()
+    if row is None:
+        return None
+    return json.loads(row["data_json"])
+
+
+def list_custom_characters() -> list[dict]:
+    _ensure_db()
+    with _lock:
+        conn = _connect()
+        try:
+            rows = conn.execute(
+                "SELECT data_json FROM characters ORDER BY created_at ASC"
+            ).fetchall()
+        finally:
+            conn.close()
+    return [json.loads(r["data_json"]) for r in rows]
+
+
+def delete_character(cid: str) -> bool:
+    _ensure_db()
+    with _lock:
+        conn = _connect()
+        try:
+            cur = conn.execute("DELETE FROM characters WHERE id=?", (cid,))
+            conn.commit()
+            return cur.rowcount > 0
+        finally:
+            conn.close()

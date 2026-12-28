@@ -18,6 +18,7 @@
 - 🎭 **角色阵容**：内置苏格拉底 / 庄子 / 鲁迅 / 爱因斯坦 + 主持江闻；每场可自选 2–4 位辩手与主持人（1v1 / 2v1 / 2v2），可手动调整正反方
 - 🎨 **国漫二次元界面**：明亮配色、粗描边、漫画气泡、Q 版 SVG 头像（本地绘制，离线可用）
 - 🤖 **AI 演绎标注**：角色基于公开资料由 AI 扮演，界面与导出均注明「非历史原话」
+- 🧑‍🎨 **开放角色工坊**：输入任意角色名，AI 生成人设卡草稿，可编辑确认后加入角色库（已故历史 / 神话 / 虚构 / 已故名人，禁止在世真人）
 - 🗣 **赛制**：开篇立论 → 自由辩论（1–3 轮可调）→ 结辩陈词 → 主持人点评
 - ⚡ **实时**：SSE 流式输出，逐字展示辩手发言
 - 🧠 **结构化协议**：每轮发言校验为 JSON（立场 / 论点 / 反驳对象 / 金句 / 置信度）
@@ -45,6 +46,14 @@
 > 角色是数据化的角色库（`app/characters.py`），后续「开放角色工坊」会把用户自定义角色以同样结构加入。
 
 ![角色选择与阵容](docs/assets/ui_home.png)
+
+## 🧑‍🎨 开放角色工坊
+
+输入一个角色名（如李白、孙悟空、拿破仑），AI 会生成一份结构化人设卡草稿——含时代、思想、口头禅、辩论弱点和 Q 版头像参数。你可以在弹窗里修改文字与头像设置，勾选确认（已故 / 公有领域 / 虚构 / 已故名人，非在世真人）后保存；新角色会出现在阵容列表中，可用于辩手或主持人。
+
+> 当前采用纯 DeepSeek 知识生成，不依赖额外搜索 API；人物细节可能有偏差，以用户确认和修改为准。
+
+![开放角色：人设卡生成与编辑](docs/assets/ui_char_modal.png)
 
 ## 🧱 技术栈
 
@@ -170,7 +179,10 @@ $env:MOCK='1'
 |---|---|---|
 | GET | `/api/health` | 健康检查 |
 | GET | `/api/topics` | 内置话题池 |
-| GET | `/api/characters` | 角色库（含默认阵容与主持人） |
+| GET | `/api/characters` | 角色库（内置 + 自定义角色） |
+| POST | `/api/characters/generate` | 生成角色人设草稿 `{name, notes}` |
+| POST | `/api/characters` | 保存自定义角色 `{character, confirmed}` |
+| DELETE | `/api/characters/{id}` | 删除自定义角色 |
 | POST | `/api/session` | 创建会话 `{topic, rounds, debater_ids, sides, host_id}` |
 | GET | `/api/sessions?limit=20` | 历史场次列表 |
 | GET | `/api/session/{id}/stream` | SSE 事件流（连接后自动开始；`?replay=1` 逐字回放已存事件） |
@@ -187,6 +199,7 @@ $env:MOCK='1'
 │   ├── config.py         # 读取 .env / 环境变量
 │   ├── llm.py            # DeepSeek 客户端（流式 + JSON）
 │   ├── characters.py     # 角色库与阵容解析
+│   ├── character_gen.py  # 开放角色人设卡生成
 │   ├── personas.py       # 话题池
 │   ├── prompts.py        # 人格 / 发言 / 裁判提示词
 │   ├── models.py         # pydantic 结构校验
@@ -205,7 +218,7 @@ $env:MOCK='1'
 │   ├── cli_debate.py         # 命令行跑一场辩论
 │   ├── smoke_test.py         # 端到端冒烟测试
 │   └── ui_screenshot.mjs     # 无头浏览器截图 / UI 验收
-├── tests/                # pytest 单元测试（characters / security / storage / orchestrator）
+├── tests/                # pytest 单元测试（characters / character_gen / security / storage / orchestrator）
 ├── docs/assets/          # README 截图
 ├── data/                 # 运行时 SQLite 数据库（已 .gitignore）
 ├── run.py                # 启动脚本
@@ -226,6 +239,8 @@ $env:MOCK='1'
 | `HOST_NAME` | `毒舌主持人` | 主持人缺省名（角色库未提供时兜底） |
 | `DEBATE_ROUNDS` | `2` | 默认自由辩论轮数 |
 | `HOST` / `PORT` | `127.0.0.1` / `8000` | 服务监听地址 |
+
+> 开放角色工坊使用同一把 `DEEPSEEK_API_KEY`，无需额外的搜索 API Key。
 
 ## ✅ 验证
 
@@ -250,12 +265,14 @@ $env:SMOKE_BASE='http://127.0.0.1:8000'
 - 复读检测使用字符 2-gram Jaccard（DeepSeek 暂无公开 embedding 接口），只能识别字面重复；
 - 提示注入防护采用「清洗 + 限长 + 关键词拦截 + 提示词隔离」，关键词可能误伤或漏检，不是绝对安全；
 - SQLite 存在本地 `data/` 目录，适合单机单实例，未做多用户 / 多实例并发隔离；
-- 当前内置 5 个角色（4 位辩手 + 1 位主持），自定义角色 / 开放角色工坊在后续计划中；
+- 内置 5 个角色（4 位辩手 + 1 位主持），其余角色通过开放角色工坊添加；
+- 开放角色由 DeepSeek 按模型知识生成，未接入搜索 API，人物细节可能存在偏差，需由用户确认/修改；
+- 角色仅限已故历史人物、神话人物、公有领域虚构角色、已故名人；仍在世真人会被拒绝（模型判断 + 用户确认）；
 - 角色为 AI 演绎，非真实历史人物原话；生成内容仅供娱乐与学习，不代表任何立场或事实判断。
 
 ## 🗺️ 后续计划
 
-- 开放角色工坊：输入任意角色名，经通用搜索 API 检索并生成人设卡，用户确认后加入角色库（历史 / 神话 / 虚构 / 已故名人，禁止在世真人）
+- 可选接入通用搜索 API，为开放角色补充资料来源与引用
 - 观众作为「第四位辩手」完整参赛
 - 语音播报与分享图
 - 语义级重复 / 跑题检测

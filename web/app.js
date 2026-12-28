@@ -16,6 +16,7 @@
     characters: [],
     charById: {},
     charactersLoaded: false,
+    charDraft: null,
     debaterIds: [],
     sides: {},
     hostId: '',
@@ -184,7 +185,7 @@
   }
 
   // ---------------- 角色库 / 阵容选择 ----------------
-  async function loadCharacters() {
+  async function loadCharacters(preserve = false, autoSelectId = null) {
     try {
       const resp = await fetch('/api/characters');
       const data = await resp.json();
@@ -192,16 +193,34 @@
       state.charById = {};
       state.characters.forEach((c) => { state.charById[c.id] = c; });
       state.charactersLoaded = true;
-      const defaults = (data.default_debaters || []).filter((id) => state.charById[id]);
-      state.debaterIds = defaults.length
-        ? defaults.slice()
-        : state.characters.slice(0, 3).map((c) => c.id);
-      state.hostId = state.charById[data.default_host]
-        ? data.default_host
-        : (state.characters[0] ? state.characters[0].id : '');
-      state.debaterIds = state.debaterIds.filter((id) => id !== state.hostId);
-      state.sides = {};
-      autoAssignAll();
+
+      if (preserve && state.debaterIds.length) {
+        state.debaterIds = state.debaterIds.filter((id) => state.charById[id]);
+        if (!state.charById[state.hostId]) {
+          state.hostId = state.charById[data.default_host]
+            ? data.default_host
+            : (state.characters[0] ? state.characters[0].id : '');
+        }
+        state.debaterIds = state.debaterIds.filter((id) => id !== state.hostId);
+        state.debaterIds.forEach((id) => {
+          if (state.sides[id] !== 'pro' && state.sides[id] !== 'con') {
+            state.sides[id] = 'pro';
+          }
+        });
+        if (autoSelectId) addDebaterLocal(autoSelectId);
+      } else {
+        const defaults = (data.default_debaters || []).filter((id) => state.charById[id]);
+        state.debaterIds = defaults.length
+          ? defaults.slice()
+          : state.characters.slice(0, 3).map((c) => c.id);
+        state.hostId = state.charById[data.default_host]
+          ? data.default_host
+          : (state.characters[0] ? state.characters[0].id : '');
+        state.debaterIds = state.debaterIds.filter((id) => id !== state.hostId);
+        state.sides = {};
+        autoAssignAll();
+      }
+
       renderRoster();
       renderHostSelect();
       renderRosterHint();
@@ -210,6 +229,22 @@
     } catch (err) {
       $('roster').innerHTML = '<div class="placeholder">角色加载失败</div>';
     }
+  }
+
+  function addDebaterLocal(id) {
+    if (
+      !state.charById[id] ||
+      state.debaterIds.includes(id) ||
+      state.hostId === id ||
+      state.debaterIds.length >= 4
+    ) {
+      return false;
+    }
+    state.debaterIds.push(id);
+    const pro = state.debaterIds.filter((x) => x !== id && state.sides[x] === 'pro').length;
+    const con = state.debaterIds.filter((x) => x !== id && state.sides[x] === 'con').length;
+    state.sides[id] = pro <= con ? 'pro' : 'con';
+    return true;
   }
 
   function autoAssignAll() {
@@ -243,6 +278,10 @@
         ? `<button class="roster-side ${side}" data-side="${esc(c.id)}" title="点击切换正反方">${SIDE_CN[side]}</button>`
         : '';
       const hostTag = isHost ? '<span class="host-tag">主持</span>' : '';
+      const delBtn =
+        c.source === 'custom'
+          ? `<button class="roster-del" data-del="${esc(c.id)}" title="删除自定义角色">✕</button>`
+          : '';
       return `<div class="roster-item ${selected ? 'selected' : ''} ${isHost ? 'is-host' : ''}" data-cid="${esc(c.id)}">
         <div class="roster-avatar">${avatarSvg(c.avatar, 46)}</div>
         <div class="roster-info">
@@ -250,12 +289,13 @@
           <div class="roster-title">${esc(c.era || '')} · ${esc(c.title || '')}</div>
         </div>
         ${sideBtn}
+        ${delBtn}
       </div>`;
     }).join('');
 
     box.querySelectorAll('.roster-item').forEach((el) => {
       el.addEventListener('click', (ev) => {
-        if (ev.target.closest('.roster-side')) return;
+        if (ev.target.closest('.roster-side') || ev.target.closest('.roster-del')) return;
         toggleDebater(el.dataset.cid);
       });
     });
@@ -263,6 +303,12 @@
       btn.addEventListener('click', (ev) => {
         ev.stopPropagation();
         toggleSide(btn.dataset.side);
+      });
+    });
+    box.querySelectorAll('.roster-del').forEach((btn) => {
+      btn.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        deleteCustomCharacter(btn.dataset.del);
       });
     });
   }
@@ -320,14 +366,10 @@
       state.debaterIds.splice(idx, 1);
       delete state.sides[id];
     } else {
-      if (state.debaterIds.length >= 4) {
+      if (!addDebaterLocal(id)) {
         showToast('最多选 4 位辩手（2v2）');
         return;
       }
-      state.debaterIds.push(id);
-      const pro = state.debaterIds.filter((x) => x !== id && state.sides[x] === 'pro').length;
-      const con = state.debaterIds.filter((x) => x !== id && state.sides[x] === 'con').length;
-      state.sides[id] = pro <= con ? 'pro' : 'con';
     }
     renderRoster();
     renderRosterHint();
@@ -364,6 +406,213 @@
     renderRosterHint();
     state.host = state.charById[id] || null;
     renderLineup(selectionPersonas(), state.host);
+  }
+
+  // ---------------- 开放角色：生成 / 编辑 / 保存 ----------------
+  function hideFormError(id) {
+    const el = $(id);
+    if (!el) return;
+    el.textContent = '';
+    el.classList.add('hidden');
+  }
+
+  function showFormError(id, msg) {
+    const el = $(id);
+    if (!el) return;
+    el.textContent = msg;
+    el.classList.remove('hidden');
+  }
+
+  function openCharModal() {
+    if (state.running) {
+      showToast('辩论进行中，结束后再添加角色');
+      return;
+    }
+    state.charDraft = null;
+    $('charModal').classList.remove('hidden');
+    $('charStep1').classList.remove('hidden');
+    $('charStep2').classList.add('hidden');
+    $('charNameInput').value = '';
+    $('charNotesInput').value = '';
+    $('charConfirm').checked = false;
+    hideFormError('charGenError');
+    hideFormError('charSaveError');
+    $('charNameInput').focus();
+  }
+
+  function closeCharModal() {
+    $('charModal').classList.add('hidden');
+  }
+
+  async function generateCharDraft() {
+    const name = $('charNameInput').value.trim();
+    const notes = $('charNotesInput').value.trim();
+    if (!name) {
+      showToast('请先输入角色名');
+      return;
+    }
+    hideFormError('charGenError');
+    const btn = $('charGenBtn');
+    btn.disabled = true;
+    btn.textContent = '✨ 正在生成人设卡…';
+    try {
+      const resp = await fetch('/api/characters/generate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name, notes }),
+      });
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok) {
+        showFormError('charGenError', data.detail || ('生成失败：' + resp.status));
+        return;
+      }
+      if (!data.supported) {
+        showFormError(
+          'charGenError',
+          data.reason || '这个角色暂时不支持（仅支持已故 / 公有领域角色，禁止在世真人）'
+        );
+        return;
+      }
+      state.charDraft = data.character || {};
+      renderCharDraft(data.character || {}, data.reason || '');
+      $('charStep1').classList.add('hidden');
+      $('charStep2').classList.remove('hidden');
+    } catch (err) {
+      showFormError('charGenError', '生成失败：' + err.message);
+    } finally {
+      btn.disabled = false;
+      btn.textContent = '✨ 生成人设卡';
+    }
+  }
+
+  function currentDraftAvatar() {
+    const draft = state.charDraft || {};
+    const a = draft.avatar || {};
+    return {
+      bg: a.bg || '#ffe9c7',
+      skin: a.skin || '#ffd9b8',
+      hair: $('dHair').value,
+      hair_color: a.hair_color || '#2b2b3a',
+      beard: $('dBeard').value,
+      mustache: $('dMustache').checked,
+      glasses: $('dGlasses').checked,
+      outfit: $('dOutfit').value,
+      accessory: $('dAccessory').value,
+      expression: $('dExpression').value,
+    };
+  }
+
+  function previewDraftAvatar() {
+    if (!state.charDraft) return;
+    $('charAvatarPreview').innerHTML = avatarSvg(currentDraftAvatar(), 100);
+  }
+
+  function renderCharDraft(draft, reason) {
+    const a = draft.avatar || {};
+    $('dName').value = draft.name || '';
+    $('dNickname').value = draft.nickname || '';
+    $('dTitle').value = draft.title || '';
+    $('dEra').value = draft.era || '';
+    $('dTagline').value = draft.tagline || '';
+    $('dStyle').value = draft.style || '';
+    $('dCatchphrase').value = draft.catchphrase || '';
+    $('dTraits').value = draft.traits || '';
+    $('dCoreIdeas').value = draft.core_ideas || '';
+    $('dTendency').value = draft.debate_tendency || '';
+    $('dWeakness').value = draft.weakness || '';
+    $('dColor').value = /^#[0-9a-fA-F]{6}$/.test(draft.color || '') ? draft.color : '#7c5cff';
+    $('dOutfit').value = /^#[0-9a-fA-F]{6}$/.test(a.outfit || '') ? a.outfit : '#7c5cff';
+    $('dHair').value = a.hair || 'short';
+    $('dAccessory').value = a.accessory || 'none';
+    $('dExpression').value = a.expression || 'smile';
+    $('dBeard').value = a.beard || 'none';
+    $('dMustache').checked = !!a.mustache;
+    $('dGlasses').checked = !!a.glasses;
+    $('charAvatarPreview').innerHTML = avatarSvg(a, 100);
+    $('charDraftReason').textContent = reason
+      ? `人设草稿（${reason}）—— 请确认或修改后保存。`
+      : '以下为 AI 生成的人设草稿，请确认或修改后保存。';
+    $('charConfirm').checked = false;
+    hideFormError('charSaveError');
+  }
+
+  async function saveCharDraft() {
+    if (!state.charDraft) return;
+    if (!$('charConfirm').checked) {
+      showFormError(
+        'charSaveError',
+        '请先勾选确认：该角色已故 / 属于公有领域虚构角色 / 为已故名人，且不是仍在世的真人'
+      );
+      return;
+    }
+    const payload = {
+      name: $('dName').value.trim(),
+      nickname: $('dNickname').value.trim(),
+      title: $('dTitle').value.trim(),
+      era: $('dEra').value.trim(),
+      tagline: $('dTagline').value.trim(),
+      style: $('dStyle').value.trim(),
+      catchphrase: $('dCatchphrase').value.trim(),
+      traits: $('dTraits').value.trim(),
+      core_ideas: $('dCoreIdeas').value.trim(),
+      debate_tendency: $('dTendency').value.trim(),
+      weakness: $('dWeakness').value.trim(),
+      color: $('dColor').value,
+      avatar: currentDraftAvatar(),
+    };
+    if (!payload.name) {
+      showFormError('charSaveError', '角色名不能为空');
+      return;
+    }
+    hideFormError('charSaveError');
+    const btn = $('charSaveBtn');
+    btn.disabled = true;
+    btn.textContent = '💾 正在保存…';
+    try {
+      const resp = await fetch('/api/characters', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ character: payload, confirmed: true }),
+      });
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok) {
+        showFormError('charSaveError', data.detail || ('保存失败：' + resp.status));
+        return;
+      }
+      const saved = data.character || {};
+      closeCharModal();
+      showToast('角色已加入角色库');
+      await loadCharacters(true, saved.id || null);
+    } catch (err) {
+      showFormError('charSaveError', '保存失败：' + err.message);
+    } finally {
+      btn.disabled = false;
+      btn.textContent = '💾 保存并加入角色库';
+    }
+  }
+
+  async function deleteCustomCharacter(id) {
+    if (state.running) {
+      showToast('辩论进行中，结束后再删除角色');
+      return;
+    }
+    if (!window.confirm('确定从角色库删除这个自定义角色吗？')) return;
+    try {
+      const resp = await fetch(`/api/characters/${encodeURIComponent(id)}`, {
+        method: 'DELETE',
+      });
+      if (!resp.ok) {
+        showToast('删除失败');
+        return;
+      }
+      state.debaterIds = state.debaterIds.filter((x) => x !== id);
+      delete state.sides[id];
+      if (state.hostId === id) state.hostId = '';
+      await loadCharacters(true);
+      showToast('已删除自定义角色');
+    } catch (err) {
+      showToast('删除失败：' + err.message);
+    }
   }
 
   function validateSelection() {
@@ -1104,6 +1353,23 @@
     });
     $('exportMd').addEventListener('click', () => exportRecord('md'));
     $('exportJson').addEventListener('click', () => exportRecord('json'));
+    $('addCharBtn').addEventListener('click', openCharModal);
+    $('charCloseBtn').addEventListener('click', closeCharModal);
+    $('charGenBtn').addEventListener('click', generateCharDraft);
+    $('charBackBtn').addEventListener('click', () => {
+      $('charStep2').classList.add('hidden');
+      $('charStep1').classList.remove('hidden');
+    });
+    $('charSaveBtn').addEventListener('click', saveCharDraft);
+    ['dHair', 'dAccessory', 'dExpression', 'dBeard', 'dMustache', 'dGlasses', 'dOutfit'].forEach((id) => {
+      $(id).addEventListener('change', previewDraftAvatar);
+    });
+    $('charNameInput').addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') generateCharDraft();
+    });
+    $('charModal').addEventListener('click', (e) => {
+      if (e.target === $('charModal')) closeCharModal();
+    });
     $('newBtn').addEventListener('click', () => {
       if (state.running) return;
       state.sessionId = null;

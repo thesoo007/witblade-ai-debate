@@ -51,6 +51,39 @@ async def main() -> int:
         print("injection topic rejected:", r.status_code)
         assert r.status_code == 400
 
+        # 开放角色：生成草稿 -> 未确认被拒 -> 确认保存 -> 出现在角色库 -> 删除
+        r = await client.post(
+            BASE + "/api/characters/generate",
+            json={"name": "李白", "notes": "突出浪漫"},
+        )
+        draft = r.json()
+        print("char draft:", r.status_code, draft.get("supported"))
+        assert r.status_code == 200 and draft.get("supported") is True
+        char_payload = draft["character"]
+
+        r = await client.post(
+            BASE + "/api/characters",
+            json={"character": char_payload, "confirmed": False},
+        )
+        print("unconfirmed char rejected:", r.status_code)
+        assert r.status_code == 400
+
+        r = await client.post(
+            BASE + "/api/characters",
+            json={"character": char_payload, "confirmed": True},
+        )
+        saved = r.json()
+        print("char saved:", r.status_code, saved.get("character", {}).get("id"))
+        assert r.status_code == 200
+        new_id = saved["character"]["id"]
+
+        r = await client.get(BASE + "/api/characters")
+        assert any(c["id"] == new_id for c in r.json()["characters"])
+
+        r = await client.delete(BASE + f"/api/characters/{new_id}")
+        print("char deleted:", r.status_code)
+        assert r.status_code == 200
+
         # 自定义 1v1 阵容与主持人
         r = await client.post(
             BASE + "/api/session",

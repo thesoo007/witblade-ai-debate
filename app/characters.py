@@ -7,6 +7,8 @@
 from __future__ import annotations
 
 import copy
+import re
+import uuid
 
 BUILTIN_CHARACTERS: list[dict] = [
     {
@@ -156,15 +158,147 @@ DEFAULT_HOST_ID = "jiangwen"
 
 _BY_ID = {c["id"]: c for c in BUILTIN_CHARACTERS}
 
+AVATAR_HAIR = {"curly", "bun", "short", "wild"}
+AVATAR_BEARD = {"none", "full", "goatee"}
+AVATAR_ACCESSORY = {"question", "butterfly", "book", "formula", "mic", "none"}
+AVATAR_EXPRESSION = {"smile", "smirk", "calm", "serious", "grin"}
+_HEX_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
+
+
+def _color(value, default: str) -> str:
+    s = str(value or "").strip()
+    return s if _HEX_RE.match(s) else default
+
+
+def _text(value, max_len: int, default: str = "") -> str:
+    s = re.sub(r"\s+", " ", str(value or "")).strip()
+    return (s or default)[:max_len]
+
+
+def _multi_text(value, max_len: int, default: str = "") -> str:
+    s = str(value or "").strip()
+    return (s or default)[:max_len]
+
+
+def normalize_character_fields(payload: dict) -> dict:
+    """清洗一份角色数据（用于人设草稿和自定义角色）。"""
+    data = dict(payload or {})
+    name = _text(data.get("name"), 40)
+    if not name:
+        raise ValueError("角色名不能为空")
+    av_in = data.get("avatar") if isinstance(data.get("avatar"), dict) else {}
+    hair = str(av_in.get("hair") or "short")
+    if hair not in AVATAR_HAIR:
+        hair = "short"
+    beard = str(av_in.get("beard") or "none")
+    if beard not in AVATAR_BEARD:
+        beard = "none"
+    accessory = str(av_in.get("accessory") or "none")
+    if accessory not in AVATAR_ACCESSORY:
+        accessory = "none"
+    expression = str(av_in.get("expression") or "smile")
+    if expression not in AVATAR_EXPRESSION:
+        expression = "smile"
+    return {
+        "name": name,
+        "nickname": _text(data.get("nickname"), 20),
+        "title": _text(data.get("title"), 40, "神秘来宾"),
+        "era": _text(data.get("era"), 40),
+        "tagline": _text(data.get("tagline"), 80),
+        "style": _text(data.get("style"), 30, "神秘型"),
+        "traits": _multi_text(data.get("traits"), 400),
+        "catchphrase": _text(data.get("catchphrase"), 80),
+        "core_ideas": _multi_text(data.get("core_ideas"), 400),
+        "debate_tendency": _multi_text(data.get("debate_tendency"), 300),
+        "weakness": _multi_text(data.get("weakness"), 160),
+        "color": _color(data.get("color"), "#7c5cff"),
+        "avatar": {
+            "bg": _color(av_in.get("bg"), "#ffe9c7"),
+            "skin": _color(av_in.get("skin"), "#ffd9b8"),
+            "hair": hair,
+            "hair_color": _color(av_in.get("hair_color"), "#2b2b3a"),
+            "beard": beard,
+            "mustache": bool(av_in.get("mustache", False)),
+            "glasses": bool(av_in.get("glasses", False)),
+            "outfit": _color(av_in.get("outfit"), "#7c5cff"),
+            "accessory": accessory,
+            "expression": expression,
+        },
+    }
+
+
+def sanitize_custom_character(payload: dict, confirmed: bool = False) -> dict:
+    """把用户确认过的角色草稿转成可入库的自定义角色。"""
+    if not confirmed:
+        raise ValueError(
+            "请先确认该角色已故、属于公有领域虚构角色或已故名人，且不是仍在世的真人"
+        )
+    char = normalize_character_fields(payload)
+    char.update(
+        {
+            "id": "custom_" + uuid.uuid4().hex[:8],
+            "source": "custom",
+            "ai_improv": True,
+        }
+    )
+    return char
+
+
+def is_builtin_character(cid: str) -> bool:
+    return cid in _BY_ID
+
+
+def list_builtin_characters() -> list[dict]:
+    result = []
+    for c in BUILTIN_CHARACTERS:
+        item = copy.deepcopy(c)
+        item.setdefault("source", "builtin")
+        result.append(item)
+    return result
+
+
+def list_custom_characters() -> list[dict]:
+    from . import storage
+
+    return storage.list_custom_characters()
+
 
 def list_characters() -> list[dict]:
-    return [copy.deepcopy(c) for c in BUILTIN_CHARACTERS]
+    """内置角色 + 已保存的自定义角色。"""
+    result = list_builtin_characters()
+    try:
+        for c in list_custom_characters():
+            if isinstance(c, dict) and c.get("id"):
+                item = copy.deepcopy(c)
+                item["source"] = "custom"
+                result.append(item)
+    except Exception:
+        pass
+    return result
 
 
 def get_character(cid: str) -> dict:
-    if cid not in _BY_ID:
-        raise ValueError(f"未知角色：{cid}")
-    return copy.deepcopy(_BY_ID[cid])
+    if cid in _BY_ID:
+        item = copy.deepcopy(_BY_ID[cid])
+        item.setdefault("source", "builtin")
+        return item
+    if str(cid).startswith("custom_"):
+        from . import storage
+
+        data = storage.load_character(cid)
+        if data:
+            item = copy.deepcopy(data)
+            item["source"] = "custom"
+            return item
+    raise ValueError(f"未知角色：{cid}")
+
+
+def delete_custom_character(cid: str) -> bool:
+    if not str(cid).startswith("custom_"):
+        return False
+    from . import storage
+
+    return storage.delete_character(cid)
 
 
 def auto_assign_sides(count: int) -> list[str]:
@@ -193,15 +327,15 @@ def build_cast(
 
     if not 2 <= len(ids) <= 4:
         raise ValueError("辩手人数需为 2–4 位（支持 1v1 / 2v1 / 2v2）")
-    for cid in ids:
-        if cid not in _BY_ID:
-            raise ValueError(f"未知角色：{cid}")
 
     hid = str(host_id or DEFAULT_HOST_ID)
-    if hid not in _BY_ID:
-        raise ValueError(f"未知主持人：{hid}")
     if hid in ids:
         raise ValueError("主持人不能同时担任辩手")
+
+    try:
+        host = get_character(hid)
+    except ValueError:
+        raise ValueError(f"未知主持人：{hid}")
 
     if sides:
         if len(sides) != len(ids):
@@ -217,7 +351,10 @@ def build_cast(
 
     personas: list[dict] = []
     for cid, side in zip(ids, side_list):
-        p = copy.deepcopy(_BY_ID[cid])
+        try:
+            p = get_character(cid)
+        except ValueError:
+            raise ValueError(f"未知角色：{cid}")
         p["side"] = side
         personas.append(p)
-    return personas, copy.deepcopy(_BY_ID[hid])
+    return personas, host

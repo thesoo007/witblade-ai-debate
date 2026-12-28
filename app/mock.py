@@ -120,3 +120,39 @@ def mock_verdict_text(personas: list[dict], votes: dict) -> str:
         "summary": "整场辩论有来有回，双方都在努力接招，观众投票也把气氛拉满了。",
     }
     return json.dumps(verdict, ensure_ascii=False)
+
+
+def mock_character_draft(name: str) -> str:
+    """离线模式下生成一份通用角色人设草稿。"""
+    name = str(name or "神秘来宾")
+    data = {
+        "supported": True,
+        "reason": "离线 mock 角色",
+        "character": {
+            "name": name,
+            "nickname": "小名",
+            "title": "神秘来宾",
+            "era": "未知时空",
+            "tagline": "来自未知时空的辩手",
+            "style": "神秘型",
+            "traits": "爱讲谜语，擅长把问题绕回对方身上。",
+            "catchphrase": "这事儿，且听我慢慢道来……",
+            "core_ideas": "来历成谜，观点常出人意料。",
+            "debate_tendency": "不按常理出牌，喜欢反问。",
+            "weakness": "一被追问来历就露馅。",
+            "color": "#22c7b8",
+            "avatar": {
+                "bg": "#dff8f4",
+                "skin": "#ffd9b8",
+                "hair": "short",
+                "hair_color": "#2b2b3a",
+                "beard": "none",
+                "mustache": False,
+                "glasses": False,
+                "outfit": "#22c7b8",
+                "accessory": "question",
+                "expression": "smirk",
+            },
+        },
+    }
+    return json.dumps(data, ensure_ascii=False)

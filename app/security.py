@@ -79,3 +79,11 @@ def sanitize_heckle(text: str) -> str:
     if looks_like_injection(cleaned):
         raise ValueError("插话中包含疑似指令注入的内容，请换一句话")
     return cleaned[:MAX_HECKLE_LEN]
+
+
+def sanitize_user_text(text: str, max_len: int = 200) -> str:
+    """通用用户文本清洗（角色名 / 补充信息等），命中注入则拒绝。"""
+    cleaned = _clean(text)
+    if looks_like_injection(cleaned):
+        raise ValueError("内容中包含疑似指令注入的内容")
+    return cleaned[:max_len]

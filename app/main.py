@@ -12,11 +12,18 @@ from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import config, storage
-from .characters import DEFAULT_DEBATER_IDS, DEFAULT_HOST_ID, list_characters
+from . import character_gen, config, storage
+from .characters import (
+    DEFAULT_DEBATER_IDS,
+    DEFAULT_HOST_ID,
+    delete_custom_character,
+    is_builtin_character,
+    list_characters,
+    sanitize_custom_character,
+)
 from .orchestrator import DebateSession, SESSIONS, create_session
 from .personas import TOPICS, random_topic
-from .security import sanitize_topic
+from .security import sanitize_topic, sanitize_user_text
 
 ROOT = Path(__file__).resolve().parent.parent
 WEB = ROOT / "web"
@@ -60,6 +67,16 @@ class HeckleIn(BaseModel):
     text: str
 
 
+class CharacterGenIn(BaseModel):
+    name: str = ""
+    notes: str = ""
+
+
+class CharacterIn(BaseModel):
+    character: dict
+    confirmed: bool = False
+
+
 @app.get("/api/health")
 async def health():
     return {
@@ -82,6 +99,45 @@ async def characters():
         "default_debaters": list(DEFAULT_DEBATER_IDS),
         "default_host": DEFAULT_HOST_ID,
     }
+
+
+@app.post("/api/characters/generate")
+async def generate_character(body: CharacterGenIn):
+    try:
+        name = sanitize_user_text(body.name, 40)
+        notes = sanitize_user_text(body.notes, 200)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if not name:
+        raise HTTPException(status_code=400, detail="请先输入角色名")
+    try:
+        config.ensure_key()
+    except RuntimeError as exc:
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+    try:
+        draft = await character_gen.generate_character_draft(name, notes)
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"人设生成失败：{exc}") from exc
+    return draft
+
+
+@app.post("/api/characters")
+async def create_character(body: CharacterIn):
+    try:
+        data = sanitize_custom_character(body.character, confirmed=body.confirmed)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    storage.save_character(data)
+    return {"ok": True, "character": data}
+
+
+@app.delete("/api/characters/{cid}")
+async def remove_character(cid: str):
+    if is_builtin_character(cid):
+        raise HTTPException(status_code=400, detail="内置角色不能删除")
+    if not delete_custom_character(cid):
+        raise HTTPException(status_code=404, detail="角色不存在")
+    return {"ok": True}
 
 
 @app.post("/api/session")
