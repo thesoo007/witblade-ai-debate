@@ -96,6 +96,7 @@ def test_custom_character_roundtrip(tmp_path, monkeypatch):
         "era": "唐代（701—762）",
         "traits": "浪漫、爱酒、想象力惊人。",
         "catchphrase": "天生我材必有用！",
+        "source_note": "维基百科 + 用户整理",
         "color": "#ff8a3d",
     }
     with pytest.raises(ValueError):
@@ -105,6 +106,7 @@ def test_custom_character_roundtrip(tmp_path, monkeypatch):
     assert char["id"].startswith("custom_")
     assert char["source"] == "custom"
     assert char["ai_improv"] is True
+    assert char["source_note"] == "维基百科 + 用户整理"
     assert char["avatar"]["hair"] in {"curly", "bun", "short", "wild"}
 
     storage.save_character(char)

@@ -32,6 +32,11 @@
         <input id="topicInput" class="input" placeholder="输入一个脑洞话题，或点抽签…" maxlength="80" />
         <div class="row gap">
           <button id="drawBtn" class="btn">🎲 抽个话题</button>
+          <label class="rounds-label">分类
+            <select id="topicCategorySelect" class="select">
+              <option value="全部">全部</option>
+            </select>
+          </label>
           <label class="rounds-label">轮数
             <select id="roundsSelect" class="select">
               <option value="1">1 轮</option>
@@ -49,7 +54,10 @@
       <section class="card">
         <div class="card-head">
           <h2>🎭 阵容选择</h2>
-          <button id="addCharBtn" class="btn mini" type="button">＋ 添加角色</button>
+          <div class="card-actions">
+            <button id="randomCastBtn" class="btn mini" type="button">🎲 随机</button>
+            <button id="addCharBtn" class="btn mini" type="button">＋ 添加角色</button>
+          </div>
         </div>
         <div id="roster" class="roster">
           <div class="placeholder">角色加载中…</div>
@@ -114,7 +122,7 @@
       </div>
 
       <div class="heckle-bar">
-        <input id="heckleInput" class="input" placeholder="观众插话：喊一句 / 问一句，辩手下一轮会回应…" maxlength="80" />
+        <input id="heckleInput" class="input" placeholder="观众插话：喊一句 / 问一句，下一位辩手会回应…" maxlength="80" />
         <button id="heckleBtn" class="btn primary">📣 插话</button>
       </div>
     </section>
@@ -133,6 +141,8 @@
         <input id="charNameInput" class="input" maxlength="40" placeholder="例如：李白 / 孙悟空 / 拿破仑" />
         <label class="field-label" for="charNotesInput">补充信息（可选）</label>
         <input id="charNotesInput" class="input" maxlength="200" placeholder="例如：突出他的浪漫与酒量" />
+        <label class="field-label" for="charReferenceInput">参考资料（可选）</label>
+        <textarea id="charReferenceInput" class="input textarea" rows="3" maxlength="2000" placeholder="可粘贴百科 / 维基 / 人物简介段落，AI 会参考它生成人设卡"></textarea>
         <div id="charGenError" class="form-error hidden"></div>
         <button id="charGenBtn" class="btn primary big" type="button">✨ 生成人设卡</button>
       </div>
@@ -173,6 +183,8 @@
             <textarea id="dTendency" class="input textarea" rows="2" maxlength="300"></textarea>
             <label class="field-label" for="dWeakness">弱点（可被吐槽）</label>
             <input id="dWeakness" class="input" maxlength="160" />
+            <label class="field-label" for="dSourceNote">来源备注</label>
+            <input id="dSourceNote" class="input" maxlength="200" placeholder="例如：AI 生成（纯模型知识）" />
             <div class="field-two">
               <div>
                 <label class="field-label" for="dColor">主题色</label>
@@ -232,7 +244,8 @@
         <label class="confirm-line"><input id="charConfirm" type="checkbox" /> 我确认该角色已故、属于公有领域虚构角色或已故名人，且不是仍在世的真人；并了解这是我定制的 AI 演绎人设。</label>
         <div id="charSaveError" class="form-error hidden"></div>
         <div class="row gap">
-          <button id="charBackBtn" class="btn" type="button">← 重新生成</button>
+          <button id="charBackBtn" class="btn" type="button">← 返回修改</button>
+          <button id="charRegenBtn" class="btn" type="button">♻ 重新生成</button>
           <button id="charSaveBtn" class="btn primary" type="button">💾 保存并加入角色库</button>
         </div>
       </div>

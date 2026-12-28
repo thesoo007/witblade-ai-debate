@@ -1015,6 +1015,14 @@ body {
   margin-top: 2px;
 }
 
+.bubble.host-comment {
+  --speaker-color: var(--purple);
+}
+
+.bubble.host-comment .bubble-body {
+  --bubble-bg: #f4ecff;
+}
+
 .bubble.system {
   display: block;
 }
@@ -1086,6 +1094,18 @@ body {
 
 .verdict-best svg {
   vertical-align: middle;
+}
+
+.verdict-audience {
+  margin-bottom: 10px;
+  padding: 7px 10px;
+  font-size: 12px;
+  font-weight: 800;
+  color: var(--ink);
+  background: #e8f6ff;
+  border: 2px solid var(--ink);
+  border-radius: 10px;
+  line-height: 1.6;
 }
 
 .score-table {
@@ -1197,6 +1217,14 @@ body {
 
 .card-head h2 {
   margin: 0;
+}
+
+.card-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
 }
 
 .btn.mini {

@@ -22,7 +22,7 @@ from .characters import (
     sanitize_custom_character,
 )
 from .orchestrator import DebateSession, SESSIONS, create_session
-from .personas import TOPICS, random_topic
+from .personas import TOPIC_CATEGORIES, TOPICS, random_topic
 from .security import sanitize_topic, sanitize_user_text
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -71,6 +71,7 @@ class HeckleIn(BaseModel):
 class CharacterGenIn(BaseModel):
     name: str = ""
     notes: str = ""
+    reference: str = ""
 
 
 class CharacterIn(BaseModel):
@@ -90,7 +91,7 @@ async def health():
 
 @app.get("/api/topics")
 async def topics():
-    return {"topics": TOPICS}
+    return {"topics": TOPICS, "categories": TOPIC_CATEGORIES}
 
 
 @app.get("/api/characters")
@@ -107,6 +108,7 @@ async def generate_character(body: CharacterGenIn):
     try:
         name = sanitize_user_text(body.name, 40)
         notes = sanitize_user_text(body.notes, 200)
+        reference = sanitize_user_text(body.reference, 2000)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     if not name:
@@ -116,7 +118,7 @@ async def generate_character(body: CharacterGenIn):
     except RuntimeError as exc:
         raise HTTPException(status_code=500, detail=str(exc)) from exc
     try:
-        draft = await character_gen.generate_character_draft(name, notes)
+        draft = await character_gen.generate_character_draft(name, notes, reference)
     except Exception as exc:
         raise HTTPException(status_code=502, detail=f"人设生成失败：{exc}") from exc
     return draft

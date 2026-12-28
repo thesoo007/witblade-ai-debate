@@ -108,6 +108,9 @@ const stateRes = await send('Runtime.evaluate', {
     graphNodes: document.querySelectorAll('.g-node').length,
     graphEdges: document.querySelectorAll('.g-edge').length,
     historyItems: document.querySelectorAll('.history-item').length,
+    hostComments: document.querySelectorAll('.bubble.host-comment').length,
+    audienceVotesShown: !!document.querySelector('.verdict-audience'),
+    topicCategories: document.querySelectorAll('#topicCategorySelect option').length,
     stage: document.getElementById('stageLabel')?.textContent,
     status: document.getElementById('statusText')?.textContent,
     feedText: document.getElementById('feed')?.innerText?.slice(0, 200)

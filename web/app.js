@@ -13,6 +13,7 @@
 
   const state = {
     topics: [],
+    topicCategories: {},
     characters: [],
     charById: {},
     charactersLoaded: false,
@@ -434,6 +435,7 @@
     $('charStep2').classList.add('hidden');
     $('charNameInput').value = '';
     $('charNotesInput').value = '';
+    $('charReferenceInput').value = '';
     $('charConfirm').checked = false;
     hideFormError('charGenError');
     hideFormError('charSaveError');
@@ -447,6 +449,7 @@
   async function generateCharDraft() {
     const name = $('charNameInput').value.trim();
     const notes = $('charNotesInput').value.trim();
+    const reference = $('charReferenceInput').value.trim();
     if (!name) {
       showToast('请先输入角色名');
       return;
@@ -459,7 +462,7 @@
       const resp = await fetch('/api/characters/generate', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name, notes }),
+        body: JSON.stringify({ name, notes, reference }),
       });
       const data = await resp.json().catch(() => ({}));
       if (!resp.ok) {
@@ -528,6 +531,9 @@
     $('dBeard').value = a.beard || 'none';
     $('dMustache').checked = !!a.mustache;
     $('dGlasses').checked = !!a.glasses;
+    const ref = ($('charReferenceInput') && $('charReferenceInput').value.trim()) || '';
+    $('dSourceNote').value =
+      draft.source_note || (ref ? 'AI 生成（参考用户提供资料）' : 'AI 生成（纯模型知识）');
     $('charAvatarPreview').innerHTML = avatarSvg(a, 100);
     $('charDraftReason').textContent = reason
       ? `人设草稿（${reason}）—— 请确认或修改后保存。`
@@ -557,6 +563,7 @@
       core_ideas: $('dCoreIdeas').value.trim(),
       debate_tendency: $('dTendency').value.trim(),
       weakness: $('dWeakness').value.trim(),
+      source_note: $('dSourceNote').value.trim(),
       color: $('dColor').value,
       avatar: currentDraftAvatar(),
     };
@@ -671,18 +678,79 @@
       const resp = await fetch('/api/topics');
       const data = await resp.json();
       state.topics = data.topics || [];
+      state.topicCategories = data.categories || {};
+      const sel = $('topicCategorySelect');
+      if (sel) {
+        const current = sel.value || '全部';
+        const cats = Object.keys(state.topicCategories);
+        sel.innerHTML =
+          '<option value="全部">全部</option>' +
+          cats.map((c) => `<option value="${esc(c)}">${esc(c)}</option>`).join('');
+        if (current === '全部' || cats.includes(current)) sel.value = current;
+      }
     } catch (err) {
       console.warn('loadTopics failed', err);
     }
   }
 
   function drawTopic() {
-    if (!state.topics.length) {
+    const sel = $('topicCategorySelect');
+    const cat = sel ? sel.value : '全部';
+    const pool =
+      cat && cat !== '全部' && state.topicCategories[cat]
+        ? state.topicCategories[cat]
+        : state.topics;
+    if (!pool || !pool.length) {
       showToast('话题池还没加载好，稍等再试');
       return;
     }
-    const topic = state.topics[Math.floor(Math.random() * state.topics.length)];
+    const topic = pool[Math.floor(Math.random() * pool.length)];
     $('topicInput').value = topic;
+  }
+
+  function randomCast() {
+    if (state.running) {
+      showToast('辩论进行中，结束后再随机阵容');
+      return;
+    }
+    const chars = state.characters.slice();
+    if (chars.length < 3) {
+      showToast('角色太少，先添加几个角色');
+      return;
+    }
+    for (let i = chars.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [chars[i], chars[j]] = [chars[j], chars[i]];
+    }
+    const maxD = Math.min(4, chars.length - 1);
+    const minD = Math.min(2, maxD);
+    if (minD < 2) {
+      showToast('至少需要 3 个角色才能随机');
+      return;
+    }
+    const count = minD + Math.floor(Math.random() * (maxD - minD + 1));
+    const debaters = chars.slice(0, count);
+    const rest = chars.slice(count);
+    const host = rest.length ? rest[Math.floor(Math.random() * rest.length)] : chars[0];
+    state.debaterIds = debaters.map((c) => c.id);
+    state.hostId = host.id;
+    state.sides = {};
+    const proCount = Math.ceil(state.debaterIds.length / 2);
+    state.debaterIds.forEach((id, i) => {
+      state.sides[id] = i < proCount ? 'pro' : 'con';
+    });
+    renderRoster();
+    renderHostSelect();
+    renderRosterHint();
+    state.host = state.charById[state.hostId] || null;
+    renderLineup(selectionPersonas(), state.host);
+    const names = state.debaterIds
+      .map((id) => (state.charById[id] || {}).name)
+      .filter(Boolean)
+      .join('、');
+    showToast(
+      `随机阵容：${proCount}v${state.debaterIds.length - proCount} · ${names} · 主持 ${state.host ? state.host.name : ''}`
+    );
   }
 
   // ---------------- 发言 / 结算 ----------------
@@ -743,6 +811,27 @@
     scrollFeed();
   }
 
+  function addHostCommentBubble(text, round) {
+    const feed = $('feed');
+    const host = state.host || {};
+    const el = document.createElement('div');
+    el.className = 'bubble host-comment';
+    el.innerHTML = `
+      <div class="bubble-avatar">${avatarSvg(host.avatar, 66)}</div>
+      <div class="bubble-body">
+        <div class="bubble-head">
+          <span class="name">${esc(host.name || '主持人')}</span>
+          <span class="bubble-title">${esc(host.title || host.era || '主持人')}</span>
+          <span class="side-badge host">主持</span>
+          <span class="stage-tag">${round ? `半场点评 · 第${esc(round)}轮` : '半场点评'}</span>
+        </div>
+        <div class="arg">${esc(text)}</div>
+      </div>
+    `;
+    feed.appendChild(el);
+    scrollFeed();
+  }
+
   function addSystemBubble(text) {
     const feed = $('feed');
     const el = document.createElement('div');
@@ -781,6 +870,7 @@
         <span>🏆 主持人点评</span>
         <span class="verdict-best">${best ? avatarSvg(best.avatar, 34) : ''} 最佳辩手：${esc(names[v.best_debater] || v.best_debater || '—')}</span>
       </div>
+      <div class="verdict-audience">📊 观众投票：😤 支持正方 ${state.votes.pro ?? 0} · 🤬 支持反方 ${state.votes.con ?? 0} · 😂 笑死 ${state.votes.laugh ?? 0}</div>
       <table class="score-table">
         <thead>
           <tr><th>辩手</th><th>逻辑40</th><th>口才30</th><th>幽默20</th><th>控场10</th><th>总分</th></tr>
@@ -1036,6 +1126,11 @@
 
       case 'heckle_new':
         addHeckleBubble(ev.text);
+        break;
+
+      case 'host_comment':
+        addHostCommentBubble(ev.text || '', ev.round || null);
+        if (state.host && state.host.id) highlightSpeaker(state.host.id);
         break;
 
       case 'verdict': {
@@ -1355,12 +1450,14 @@
     $('exportMd').addEventListener('click', () => exportRecord('md'));
     $('exportJson').addEventListener('click', () => exportRecord('json'));
     $('addCharBtn').addEventListener('click', openCharModal);
+    $('randomCastBtn').addEventListener('click', randomCast);
     $('charCloseBtn').addEventListener('click', closeCharModal);
     $('charGenBtn').addEventListener('click', generateCharDraft);
     $('charBackBtn').addEventListener('click', () => {
       $('charStep2').classList.add('hidden');
       $('charStep1').classList.remove('hidden');
     });
+    $('charRegenBtn').addEventListener('click', generateCharDraft);
     $('charSaveBtn').addEventListener('click', saveCharDraft);
     ['dHair', 'dAccessory', 'dExpression', 'dBeard', 'dMustache', 'dGlasses', 'dOutfit'].forEach((id) => {
       $(id).addEventListener('change', previewDraftAvatar);

@@ -211,6 +211,7 @@ def normalize_character_fields(payload: dict) -> dict:
         "core_ideas": _multi_text(data.get("core_ideas"), 400),
         "debate_tendency": _multi_text(data.get("debate_tendency"), 300),
         "weakness": _multi_text(data.get("weakness"), 160),
+        "source_note": _text(data.get("source_note"), 200),
         "color": _color(data.get("color"), "#7c5cff"),
         "avatar": {
             "bg": _color(av_in.get("bg"), "#ffe9c7"),

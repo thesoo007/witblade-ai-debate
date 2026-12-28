@@ -86,11 +86,24 @@ const evalVal = async (expression) => {
   return res.result?.value;
 };
 
+// 随机抽签 + 话题分类 可用性
+const randomState = await evalVal(`(() => {
+  document.getElementById('randomCastBtn').click();
+  return {
+    selected: document.querySelectorAll('.roster-item.selected').length,
+    host: document.getElementById('hostSelect').value,
+    hint: document.getElementById('rosterHint').textContent,
+    categoryOptions: document.querySelectorAll('#topicCategorySelect option').length,
+  };
+})()`);
+console.log('random cast:', JSON.stringify(randomState));
+
 // 打开弹窗，输入角色名并生成
 await evalVal(`(() => {
   document.getElementById('addCharBtn').click();
   document.getElementById('charNameInput').value = '李白';
   document.getElementById('charNotesInput').value = '突出浪漫与酒量';
+  document.getElementById('charReferenceInput').value = '李白，唐代诗人，号青莲居士。';
   document.getElementById('charGenBtn').click();
   return true;
 })()`);
@@ -102,6 +115,7 @@ const draftState = await evalVal(`(() => ({
   genError: document.getElementById('charGenError').textContent,
   draftName: document.getElementById('dName').value,
   draftTitle: document.getElementById('dTitle').value,
+  sourceNote: document.getElementById('dSourceNote').value,
   previewSvg: !!document.querySelector('#charAvatarPreview svg')
 }))()`);
 console.log('draft state:', JSON.stringify(draftState));

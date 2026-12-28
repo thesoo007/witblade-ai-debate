@@ -10,7 +10,13 @@ from typing import Optional
 from . import config, llm, mock, storage
 from .characters import build_cast
 from .models import TurnOut, VerdictOut
-from .prompts import SIDE_CN, STAGE_CN, build_judge_messages, build_turn_messages
+from .prompts import (
+    SIDE_CN,
+    STAGE_CN,
+    build_host_comment_messages,
+    build_judge_messages,
+    build_turn_messages,
+)
 from .quality import check_turn_quality
 from .security import sanitize_heckle
 from .utils import (
@@ -43,6 +49,8 @@ class DebateSession:
     semantic_checks: int = 0
     semantic_rejections: int = 0
     semantic_issues: dict[str, int] = field(default_factory=dict)
+    host_comments: list[dict] = field(default_factory=list)
+    pending_heckle: str = ""
     claims: list[dict] = field(default_factory=list)
     attacks: list[dict] = field(default_factory=list)
     transcript: list[dict] = field(default_factory=list)
@@ -75,6 +83,7 @@ class DebateSession:
             "error",
             "vote_update",
             "heckle_new",
+            "host_comment",
         }:
             self._persist()
 
@@ -118,6 +127,7 @@ class DebateSession:
             snapshot.get("votes") or {"pro": 0, "con": 0, "laugh": 0}
         )
         session.heckles = list(snapshot.get("heckles") or [])
+        session.host_comments = list(snapshot.get("host_comments") or [])
         session.verdict = snapshot.get("verdict")
         session.stage = str(snapshot.get("stage", "done"))
         session.done = bool(snapshot.get("done", True))
@@ -161,6 +171,7 @@ class DebateSession:
     def add_heckle(self, text: str) -> None:
         text = sanitize_heckle(text)
         self.heckles.append(text)
+        self.pending_heckle = text
         self.emit({"type": "heckle_new", "text": text})
 
     # ------------------------------------------------------------------ 快照
@@ -184,6 +195,7 @@ class DebateSession:
             "attacks": self.attacks,
             "votes": self.votes,
             "heckles": self.heckles,
+            "host_comments": self.host_comments,
             "verdict": self.verdict,
         }
 
@@ -325,6 +337,7 @@ class DebateSession:
         ledger_text = self._ledger_text()
         recent_text = self._recent_text()
         pending_text = self._pending_text(persona["id"])
+        required_heckle = self.pending_heckle
         for attempt in range(MAX_ATTEMPTS):
             if attempt > 0:
                 self.emit({"type": "turn_reset"})
@@ -338,6 +351,7 @@ class DebateSession:
                 heckles=list(self.heckles),
                 prev_error=last_error,
                 pending_text=pending_text,
+                required_heckle=required_heckle,
             )
             raw_parts: list[str] = []
             sent = 0
@@ -437,7 +451,11 @@ class DebateSession:
                 "color": persona.get("color", "#ffffff"),
             }
         )
+        required_heckle = self.pending_heckle
         turn = await self._generate_turn(persona, stage)
+        if required_heckle and self.pending_heckle == required_heckle:
+            self.pending_heckle = ""
+            self.emit({"type": "heckle_answered", "text": required_heckle})
         claim = self._record_turn(persona, turn)
         entry = {
             "turn_no": len(self.transcript) + 1,
@@ -483,6 +501,40 @@ class DebateSession:
                 await self._run_turn(persona, "debate")
                 round_counts[speaker_id] += 1
                 self.last_speaker = speaker_id
+            await self._host_comment(round_no)
+
+    async def _host_comment(self, round_no: int) -> None:
+        """主持人半场点评：失败时跳过，不影响辩论。"""
+        comment = ""
+        try:
+            if config.MOCK:
+                raw = mock.mock_host_comment(round_no, self.topic, self.personas)
+            else:
+                messages = build_host_comment_messages(
+                    host=self.host,
+                    topic=self.topic,
+                    round_no=round_no,
+                    transcript_text=self._transcript_text(),
+                    ledger_text=self._ledger_text(),
+                    votes=dict(self.votes),
+                )
+                raw = await llm.chat_json(messages, temperature=0.8, max_tokens=220)
+            data = extract_json_object(raw)
+            comment = str(data.get("comment") or "").strip()
+        except Exception:
+            return
+        if not comment:
+            return
+        self.host_comments.append({"round": round_no, "comment": comment})
+        self.emit(
+            {
+                "type": "host_comment",
+                "round": round_no,
+                "text": comment,
+                "host": self.host.get("id", ""),
+                "host_name": self.host.get("name", ""),
+            }
+        )
 
     async def _closing(self) -> None:
         self.stage = "closing"
@@ -603,6 +655,13 @@ class DebateSession:
                     f'  {attack["source_claim"]} --> {attack["target_claim"]}'
                 )
             lines += ["```", ""]
+        if self.host_comments:
+            lines += ["## 主持人半场点评", ""]
+            for item in self.host_comments:
+                lines.append(
+                    f"- 第 {item.get('round', '?')} 轮后：{item.get('comment', '')}"
+                )
+            lines.append("")
         if self.verdict:
             lines += ["## 主持人点评", ""]
             names = {p["id"]: p["name"] for p in self.personas}

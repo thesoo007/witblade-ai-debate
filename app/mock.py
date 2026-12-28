@@ -122,6 +122,17 @@ def mock_verdict_text(personas: list[dict], votes: dict) -> str:
     return json.dumps(verdict, ensure_ascii=False)
 
 
+def mock_host_comment(round_no: int, topic: str, personas: list[dict]) -> str:
+    names = [p.get("name") for p in personas[:2]]
+    first = names[0] if names else "各位"
+    last = names[-1] if names else "对手"
+    comment = (
+        f"第{round_no}轮打完，{first}的嘴还是那么硬，"
+        f"{last}也没接住几个问题——先别急着投票！"
+    )
+    return json.dumps({"comment": comment}, ensure_ascii=False)
+
+
 def mock_character_draft(name: str) -> str:
     """离线模式下生成一份通用角色人设草稿。"""
     name = str(name or "神秘来宾")

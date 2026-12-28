@@ -30,6 +30,8 @@ def test_mock_debate_runs_and_persists(tmp_path, monkeypatch):
     assert session.stage == "done"
     assert len(session.transcript) == 3 + 3 + 3
     assert session.verdict is not None
+    assert len(session.host_comments) == 1
+    assert any(e["type"] == "host_comment" for e in session.events)
 
     stored = storage.load_session("t1")
     assert stored is not None
@@ -41,6 +43,7 @@ def test_mock_debate_runs_and_persists(tmp_path, monkeypatch):
     assert len(restored.transcript) == 9
     assert restored.verdict is not None
     assert restored.done is True
+    assert len(restored.host_comments) == 1
 
     md = session.export_markdown()
     assert "论点反驳关系" in md
@@ -106,3 +109,41 @@ def test_closing_requires_pending_response(monkeypatch):
     session._record_turn(persona, good)
     assert session.attacks[0]["answered"] is True
     assert len(session.attacks) == 1  # 结辩不产生新攻击
+
+
+def test_heckle_becomes_pending_and_is_cleared(monkeypatch):
+    monkeypatch.setattr(config, "MOCK", True)
+    personas, host = build_cast(
+        debater_ids=["socrates", "zhuangzi", "luxun"],
+        host_id="jiangwen",
+    )
+    session = DebateSession(
+        session_id="t3",
+        topic="猫和狗谁更好",
+        rounds=1,
+        personas=personas,
+        host=host,
+        persist=False,
+    )
+    session.add_heckle("猫赢了！")
+    assert session.heckles[-1] == "猫赢了！"
+    assert session.pending_heckle == "猫赢了！"
+
+    from app.prompts import build_turn_messages
+
+    msgs = build_turn_messages(
+        persona=personas[0],
+        topic="猫和狗谁更好",
+        stage="opening",
+        ledger_text="",
+        recent_text="",
+        votes={"pro": 0, "con": 0, "laugh": 0},
+        heckles=session.heckles,
+        required_heckle=session.pending_heckle,
+    )
+    assert "本轮必须回应的观众插话" in msgs[1]["content"]
+    assert "猫赢了！" in msgs[1]["content"]
+
+    asyncio.run(session.run())
+    assert session.pending_heckle == ""
+    assert any(e["type"] == "heckle_answered" for e in session.events)
