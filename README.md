@@ -357,8 +357,6 @@ $env:MOCK='1'; .\.venv\Scripts\python.exe scripts\evaluate.py --runs 3 --rounds 
 
 ## 📄 相关文档
 
-- [选题与方案设计](辞锋Witblade_选题与方案设计.md)
-- [开发日志与素材](开发日志与素材.md)
 - [更新日志](CHANGELOG.md)
 - [评测样例](docs/evaluation_sample.md)
 
